@@ -66,7 +66,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp">نسخة 2026-12-03 د</div>
+<div id="verstamp">نسخة 2026-12-03 ذ</div>
 <script>if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 <input type="file" id="stmtFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">
@@ -168,6 +168,11 @@ var EN_DICT = {
 "الفعلي": "Actual",
 "النسبة": "Share",
 "ادخار": "Savings",
+"كارت T": "Card T",
+"تحويل لكارت T": "Move to Card T",
+"كارت T - رصيد البداية": "Card T - opening balance",
+"أو اكتب رصيد كارت T الحالي دلوقتي وهو يحسبها": "Or enter the current Card T balance and it will work it out",
+"(اكتب نقدي أو بنك a أو بنك c أو كارت t)": "(write نقدي or بنك a or بنك c or كارت t)",
 "الاحتياجات": "Needs",
 "الرغبات": "Wants",
 "الادخار": "Savings",
@@ -588,6 +593,7 @@ function bankBalances(){
     var signed = t.type === "income" ? t.amount : -t.amount;
     if(t.bank) res[t.bank] = (res[t.bank] || 0) + signed;
     else other += signed;
+    if(t.toBank) res[t.toBank] = (res[t.toBank] || 0) + t.amount;
   });
   if(other) res["نقدي"] = (res["نقدي"] || 0) + other;
   return res;
@@ -599,6 +605,7 @@ function bankNetSince(bank){
   var net = 0;
   state.transactions.forEach(function(t){
     if(since && t.date.slice(0,7) < since) return;
+    if(t.toBank === bank) net += t.amount;
     var b = t.bank || "نقدي";
     if(b !== bank) return;
     net += t.type === "income" ? t.amount : -t.amount;
@@ -618,7 +625,7 @@ function saveOpeningBalances(){
   var since = sinceEl && sinceEl.value ? sinceEl.value : null;
   state.openingSince = since;
   var ob = {};
-  [["obBankA", "curBankA", "بنك A"], ["obBankC", "curBankC", "بنك C"], ["obCash", null, "نقدي"]].forEach(function(p){
+  [["obBankA", "curBankA", "بنك A"], ["obBankC", "curBankC", "بنك C"], ["obCardT", "curCardT", "كارت T"], ["obCash", null, "نقدي"]].forEach(function(p){
     var el = document.getElementById(p[0]);
     if(!el) return;
     var curEl = p[1] ? document.getElementById(p[1]) : null;
@@ -763,6 +770,8 @@ function renderBankBreakdown(){
     + '<label>أو اكتب رصيد بنك A الحالي دلوقتي وهو يحسبها</label><input id="curBankA" dir="ltr" inputmode="decimal" placeholder="مثال: 15000.00">'
     + '<label>بنك C - رصيد البداية يوم 1/' + esc(since) + '</label><input id="obBankC" dir="ltr" inputmode="decimal" value="' + (ob["بنك C"] ? (ob["بنك C"] / 100) : '') + '" placeholder="0.00">'
     + '<label>أو اكتب رصيد بنك C الحالي دلوقتي وهو يحسبها</label><input id="curBankC" dir="ltr" inputmode="decimal" placeholder="مثال: 15000.00">'
+    + '<label>كارت T - رصيد البداية يوم 1/' + esc(since) + '</label><input id="obCardT" dir="ltr" inputmode="decimal" value="' + (ob["كارت T"] ? (ob["كارت T"] / 100) : '') + '" placeholder="0.00">'
+    + '<label>أو اكتب رصيد كارت T الحالي دلوقتي وهو يحسبها</label><input id="curCardT" dir="ltr" inputmode="decimal" placeholder="مثال: 15000.00">'
     + '<label>نقدي (كاش في جيبك) - رصيد البداية</label><input id="obCash" dir="ltr" inputmode="decimal" value="' + (ob["نقدي"] ? (ob["نقدي"] / 100) : '') + '" placeholder="0.00">'
     + '<p><button class="main" onclick="saveOpeningBalances()">حفظ رصيد البداية</button></p>'
     + '<p class="small">لو كتبت رصيدك الحالي في البنك، التطبيق هيطرح منه معاملات البنك من أول الشهر ويحسب رصيد البداية لوحده. الرصيد ده بيتضاف للمرحّل في كل شهر.</p></details>';
@@ -865,7 +874,8 @@ function renderAdd(){
     + '<select id="f_bank">'
     + '<option value=""' + (!(t && t.bank) ? " selected" : "") + '>نقدي (كاش)</option>'
     + '<option value="بنك A"' + (t && t.bank==="بنك A" ? " selected" : "") + '>بنك A</option>'
-    + '<option value="بنك C"' + (t && t.bank==="بنك C" ? " selected" : "") + '>بنك C</option></select>'
+    + '<option value="بنك C"' + (t && t.bank==="بنك C" ? " selected" : "") + '>بنك C</option>'
+    + '<option value="كارت T"' + (t && t.bank==="كارت T" ? " selected" : "") + '>كارت T</option></select>'
     + '<label>ملاحظة (اختياري)</label>'
     + '<input id="f_note" value="' + (t ? esc(t.note) : '') + '">'
     + '<button class="main" type="submit">' + (t ? 'حفظ' : 'تسجيل') + '</button>'
@@ -1708,7 +1718,8 @@ function parseBankField(s){
   if(v === "نقدي" || v === "كاش" || v === "cash") return null;
   if(v === "بنك a" || v === "a" || v === "بنك أ") return "بنك A";
   if(v === "بنك c" || v === "c") return "بنك C";
-  throw new Error("مصدر مش معروف: " + s + " (اكتب نقدي أو بنك a أو بنك c)");
+  if(v === "كارت t" || v === "كارت ت" || v === "t") return "كارت T";
+  throw new Error("مصدر مش معروف: " + s + " (اكتب نقدي أو بنك a أو بنك c أو كارت t)");
 }
 
 /* يحلل نص إيصال واحد أو أكتر. الرأس اختياري؛ كل سطر صنف: "اسم الصنف السعر".
@@ -2019,6 +2030,43 @@ function goalCard(key, rate){
   return h + '</div>';
 }
 
+/* المتوقع يفضل آخر الشهر: أساس الدخل (المرتب الثابت لو موجود) − (المصاريف الثابتة المسجلة + المتغيرة بإيقاعها لآخر الشهر).
+   الثابت بيتاخد زي ما هو (مش بيتكرر يومياً زي الإيجار)، والمتغير بس هو اللي بيتمدد على باقي أيام الشهر. */
+function leftoverForecast(month){
+  var base = state.fixedSalary > 0 ? state.fixedSalary : monthReport(month).income;
+  var today = todayStr();
+  var dim = daysInMonth(month);
+  var elapsed = today.slice(0,7) === month ? parseInt(today.slice(8,10), 10) : dim;
+  var fixed = 0, variable = 0, count = 0;
+  state.transactions.forEach(function(t){
+    if(t.type !== "expense" || t.date.slice(0,7) !== month || t.date > today) return;
+    count++;
+    if(t.nature === "fixed") fixed += t.amount; else variable += t.amount;
+  });
+  var varForecast = elapsed > 0 ? Math.round(variable / elapsed * dim) : 0;
+  return {base: base, salaryBase: state.fixedSalary > 0, fixed: fixed, variable: variable,
+          varForecast: varForecast, forecast: fixed + varForecast, count: count};
+}
+
+/* تحويل لكارت T: مصروف بفئة ادخار من المصدر + toBank كارت T (بينقص المصدر ويزود الكارت) */
+function transferToCardT(){
+  var amtEl = document.getElementById("f_transfer_amt");
+  var srcEl = document.getElementById("f_transfer_src");
+  var amount;
+  try{ amount = parseAmount(amtEl ? amtEl.value : ""); }
+  catch(e){ __alertT(e.message); throw e; }
+  var t = addTransaction("expense", amount, "ادخار", todayStr(), "تحويل لكارت T", "fixed");
+  var b = srcEl ? srcEl.value : "";
+  if(b) t.bank = b;
+  t.toBank = "كارت T";
+  persist(); render();
+}
+
+function cardTBalance(){
+  var ob = state.openingBalances || {};
+  return (ob["كارت T"] || 0) + bankNetSince("كارت T");
+}
+
 function renderSavings(){
   var month = currentMonth();
   var target = state.savingsTarget > 0 ? state.savingsTarget : 0;
@@ -2034,6 +2082,17 @@ function renderSavings(){
     sub = tw("حدّد هدفك الشهري تحت", "Set your monthly target below");
   }
   var h = '<h1>' + tw("الادخار", "Savings") + '</h1>';
+  h += '<div class="card net">' + tw("رصيد كارت T", "Card T balance")
+    + '<div class="num">' + fmt(cardTBalance()) + '</div>'
+    + '<div class="sub">' + tw("كارت بعيد عن البنوك والكاش، للادخار بس", "a card kept away from banks and cash, for savings only") + '</div></div>'
+    + '<label>' + tw("حوّل مبلغ للكارت (بالجنيه):", "Move an amount to the card (EGP):") + '</label>'
+    + '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input id="f_transfer_amt" dir="ltr" inputmode="decimal" placeholder="0.00" style="flex:1;min-width:110px">'
+    + '<select id="f_transfer_src">'
+    + '<option value="">' + tw("من نقدي (كاش)", "from Cash") + '</option>'
+    + '<option value="بنك A">' + tw("من بنك A", "from Bank A") + '</option>'
+    + '<option value="بنك C">' + tw("من بنك C", "from Bank C") + '</option></select>'
+    + '<button type="button" onclick="transferToCardT()">' + tw("حوّل", "Move") + '</button></div>'
+    + '<p class="small">' + tw("التحويل بينقص المصدر ويزود كارت T، ويتسجل كادخار في نفس الوقت.", "The move reduces the source, increases Card T, and is recorded as savings at the same time.") + '</p>';
   h += '<div class="card income">' + tw("ادخرت الشهر ده", "Saved this month")
     + '<div class="num">' + fmt(saved) + ' <span style="font-size:14px;font-weight:400">/ ' + fmt(target) + '</span></div>'
     + barHtml(target > 0 ? Math.round(saved / target * 1000) / 10 : null)
@@ -2046,6 +2105,20 @@ function renderSavings(){
         ? tw("معدل ادخارك الحالي: ", "Your current savings rate: ") + fmt(rate.rate) + ' ' + tw("شهرياً (متوسط آخر ", "per month (average of the last ") + rate.months + ' ' + tw("شهر)", "months)")
         : tw("لسه مفيش ادخار متسجل، فمفيش معدل لسه.", "No savings recorded yet, so no rate yet."))
     + '</div></div>';
+  var lf = leftoverForecast(month);
+  h += '<h3>' + tw("المتوقع يفضل معاك آخر الشهر", "Expected left at month end") + '</h3>';
+  if(lf.base > 0 && lf.count > 0){
+    var left = lf.base - lf.forecast;
+    h += '<div class="card ' + (left >= 0 ? 'net' : 'expense') + '">' + tw("المتوقع يفضل معاك", "Expected to be left")
+      + '<div class="num">' + fmt(left) + '</div>'
+      + '<div class="sub">' + tw("تقدر تحوّله لكارت T آخر الشهر", "you can move it to Card T at month end") + '</div></div>'
+      + '<p class="small">' + tw("الحسبة: ", "How: ")
+      + (lf.salaryBase ? tw("مرتبك الثابت", "your fixed salary") : tw("دخل الشهر المسجل", "this month's recorded income"))
+      + ' ' + fmt(lf.base) + ' − (' + tw("ثابت مسجل", "recorded fixed") + ' ' + fmt(lf.fixed)
+      + ' + ' + tw("متغير متوقع لآخر الشهر", "variable forecast to month end") + ' ' + fmt(lf.varForecast) + ')</p>';
+  } else {
+    h += '<p class="small">' + tw("سجّل مصاريف الشهر الأول عشان نقدر نتوقع المتبقي.", "Record some spending this month first so we can estimate the leftover.") + '</p>';
+  }
   h += '<h3>' + tw("أهدافك الكبيرة", "Your big goals") + '</h3>';
   h += goalCard("car", rate);
   h += goalCard("apartment", rate);
@@ -2135,7 +2208,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 د", "Version 2026-12-03 D");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 ذ", "Version 2026-12-03 E");
   if(view === "add") fillCats();
 }
 
@@ -3090,6 +3163,72 @@ if(location.search.indexOf("selftest") >= 0){
       eq(h.indexOf("Savings") >= 0, true);
       eq(h.indexOf("around") >= 0, true);
       state.lang = "ar"; reset(); render();
+    });
+
+    /* ----- المتبقي المتوقع وكارت T ----- */
+    t("leftoverForecast uses salary base minus pace forecast", function(){
+      reset();
+      addTransaction("expense", 310000, "أكل ومشروبات", todayStr(), "");
+      var lf = leftoverForecast(currentMonth());
+      eq(lf.base, 1700000);
+      eq(lf.salaryBase, true);
+      eq(lf.forecast > 0, true);
+      eq(lf.count, 1);
+    });
+    t("leftoverForecast falls back to recorded income", function(){
+      reset(); state.fixedSalary = 0;
+      addTransaction("income", 900000, "راتب", todayStr(), "");
+      addTransaction("expense", 100000, "أكل ومشروبات", todayStr(), "");
+      var lf = leftoverForecast(currentMonth());
+      eq(lf.base, 900000); eq(lf.salaryBase, false);
+    });
+    t("bankNetSince and bankBalances credit toBank", function(){
+      reset();
+      addTransaction("expense", 50000, "ادخار", todayStr(), "");
+      state.transactions[0].bank = "بنك A";
+      state.transactions[0].toBank = "كارت T";
+      eq(bankNetSince("بنك A"), -50000);
+      eq(bankNetSince("كارت T"), 50000);
+      var bb = bankBalances();
+      eq(bb["كارت T"], 50000);
+      reset();
+    });
+    t("transfer to Card T via UI moves balance and counts as savings", function(){
+      reset();
+      addTransaction("income", 1000000, "راتب", todayStr(), "");
+      state.transactions[0].bank = "بنك C";
+      view = "savings"; render();
+      document.getElementById("f_transfer_amt").value = "1500";
+      document.getElementById("f_transfer_src").value = "بنك C";
+      transferToCardT();
+      var tr = state.transactions[1];
+      eq(tr.toBank, "كارت T"); eq(tr.category, "ادخار"); eq(tr.bank, "بنك C"); eq(tr.amount, 150000);
+      eq(savingsMonth(currentMonth()), 150000);
+      var bb = bankBalances();
+      eq(bb["بنك C"], 850000);
+      eq(bb["كارت T"], 150000);
+      eq(cardTBalance(), 150000);
+      reset(); render();
+    });
+    t("Card T appears as a source in the add form", function(){
+      reset(); view = "add"; render();
+      eq(document.getElementById("app").innerHTML.indexOf('value="كارت T"') >= 0, true);
+      reset(); render();
+    });
+    t("parseBankField accepts card t", function(){
+      eq(parseBankField("كارت t"), "كارت T");
+      eq(parseBankField("كارت T"), "كارت T");
+    });
+    t("leftover and Card T render bilingual", function(){
+      reset();
+      addTransaction("expense", 310000, "أكل ومشروبات", todayStr(), "");
+      view = "savings"; state.lang = "en"; render();
+      var h = document.getElementById("app").innerHTML;
+      eq(h.indexOf("Card T balance") >= 0, true);
+      eq(h.indexOf("Expected to be left") >= 0, true);
+      state.lang = "ar"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("رصيد كارت T") >= 0, true);
+      reset(); render();
     });
 
     reset();
