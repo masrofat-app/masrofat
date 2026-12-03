@@ -65,7 +65,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp">نسخة 2026-12-03 ح</div>
+<div id="verstamp">نسخة 2026-12-03 خ</div>
 <script>if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 <input type="file" id="stmtFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">
@@ -96,7 +96,7 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
-  return {lang:"ar", nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", fixedSalary:1700000, nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
           openingBalances:{},openingSince:null};
 }
@@ -153,6 +153,11 @@ var EN_DICT = {
 "الصافي (رصيد آخر الشهر)": "Net (end-of-month balance)",
 "ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)": "Fixed and variable (this month's income and expenses, excluding carry-over)",
 "قاعدة 50/30/20 (على دخل الشهر": "50/30/20 rule (on this month's income",
+"قاعدة 50/30/20 (على مرتبك الثابت": "50/30/20 rule (on your fixed salary",
+"مرتبك الشهري الثابت": "Your fixed monthly salary",
+"المرتب (بالجنيه):": "Salary (EGP):",
+"حفظ المرتب": "Save salary",
+"قاعدة 50/30/20 بتحسب على الرقم ده كل شهر مهما كان يوم القبض. لو سيبته فاضي هتتحسب على دخل الشهر الفعلي.": "The 50/30/20 rule is computed on this amount every month, no matter when it is paid. Leave it empty to use the month's actual income.",
 "سجّل دخل الشهر الأول عشان تظهر النسب.": "Record this month's income first to see the percentages.",
 "المصروفات حسب الفئة": "Expenses by category",
 "المصروفات": "Expenses",
@@ -628,6 +633,17 @@ function saveOpeningBalances(){
   persist(); render();
 }
 
+function saveFixedSalary(){
+  var el = document.getElementById("f_salary");
+  var v = el ? el.value.trim() : "";
+  if(!v){ state.fixedSalary = 0; }
+  else {
+    try{ state.fixedSalary = parseAmount(v); }
+    catch(e){ __alertT(e.message); throw e; }
+  }
+  persist(); render();
+}
+
 function listTransactions(month){
   return state.transactions.filter(function(t){ return !month || t.date.slice(0,7) === month; })
     .sort(function(a,b){ return a.date === b.date ? b.id - a.id : (a.date < b.date ? 1 : -1); });
@@ -635,7 +651,7 @@ function listTransactions(month){
 
 /* قاعدة 50/30/20: مجموع مصروف الشهر لكل جزء (احتياجات/رغبات/ادخار) مقابل دخل الشهر */
 function groupReport(month){
-  var inc = monthReport(month).income;
+  var inc = state.fixedSalary > 0 ? state.fixedSalary : monthReport(month).income;
   var sums = {needs:0, wants:0, savings:0};
   for(var i=0;i<state.transactions.length;i++){
     var t = state.transactions[i];
@@ -643,7 +659,7 @@ function groupReport(month){
     var g = state.groups[t.category] || "needs";
     sums[g] = (sums[g]||0) + t.amount;
   }
-  return {income:inc, sums:sums};
+  return {income:inc, salaryBase: state.fixedSalary > 0, sums:sums};
 }
 
 /* الميزانية الصفرية: دخل الشهر مقابل الموزّع على الميزانيات */
@@ -774,7 +790,7 @@ function renderHome(){
     + '<tr><td>المصروفات</td><td>' + fmt(rep.expenseFixed) + '</td><td>' + fmt(rep.expenseVar) + '</td></tr>'
     + '</table></div>';
   var gr = groupReport(homeMonth);
-  h += '<h3>قاعدة 50/30/20 (على دخل الشهر ' + fmt(gr.income) + ')</h3>';
+  h += '<h3>قاعدة 50/30/20 (' + (gr.salaryBase ? 'على مرتبك الثابت ' : 'على دخل الشهر ') + fmt(gr.income) + ')</h3>';
   if(gr.income > 0){
     h += '<div class="tablewrap"><table>'
       + '<tr><th>الجزء</th><th>الهدف</th><th>الفعلي</th><th>النسبة</th></tr>';
@@ -789,6 +805,10 @@ function renderHome(){
   } else {
     h += '<p class="small">سجّل دخل الشهر الأول عشان تظهر النسب.</p>';
   }
+  h += '<h3>مرتبك الشهري الثابت</h3>'
+    + '<label>المرتب (بالجنيه):</label><input id="f_salary" dir="ltr" inputmode="decimal" value="' + (state.fixedSalary ? (state.fixedSalary / 100) : '') + '" placeholder="17000">'
+    + '<p><button class="main" onclick="saveFixedSalary()">حفظ المرتب</button></p>'
+    + '<p class="small">قاعدة 50/30/20 بتحسب على الرقم ده كل شهر مهما كان يوم القبض. لو سيبته فاضي هتتحسب على دخل الشهر الفعلي.</p>';
   if(rep.categories.length){
     h += '<h3>المصروفات حسب الفئة</h3><div class="tablewrap"><table>'
       + '<tr><th>الفئة</th><th>المصروف</th><th>الميزانية</th><th>المتبقي</th><th>النسبة</th></tr>';
@@ -1976,7 +1996,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 ح", "Version 2026-12-03 H");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 خ", "Version 2026-12-03 K");
   if(view === "add") fillCats();
 }
 
@@ -2354,6 +2374,7 @@ if(location.search.indexOf("selftest") >= 0){
     });
     t("50/30/20 group sums", function(){
       reset();
+      state.fixedSalary = 0;
       addTransaction("income", 1000000, "راتب", "2026-12-01", "");
       addTransaction("expense", 400000, "سكن", "2026-12-02", "");
       addTransaction("expense", 100000, "ترفيه", "2026-12-03", "");
@@ -2848,6 +2869,35 @@ if(location.search.indexOf("selftest") >= 0){
       state.lang = "ar"; render();
       eq(document.documentElement.dir, "rtl");
       eq(document.getElementById("app").innerHTML.indexOf("إجمالي الدخل") >= 0, true);
+      reset(); render();
+    });
+
+    /* ----- المرتب الثابت وقاعدة 50/30/20 ----- */
+    t("default fixed salary 17000", function(){ eq(defaultState().fixedSalary, 1700000); });
+    t("50/30/20 uses fixed salary base when set", function(){
+      reset();
+      addTransaction("income", 1000000, "راتب", "2026-11-28", "");
+      addTransaction("expense", 400000, "سكن", "2026-12-02", "");
+      var g = groupReport("2026-12");
+      eq(g.salaryBase, true);
+      eq(g.income, 1700000);
+      eq(g.sums.needs, 400000);
+      eq(Math.round(g.sums.needs / g.income * 100), 24);
+    });
+    t("50/30/20 falls back to month income when salary empty", function(){
+      reset(); state.fixedSalary = 0;
+      addTransaction("income", 1000000, "راتب", "2026-12-01", "");
+      var g = groupReport("2026-12");
+      eq(g.salaryBase, false); eq(g.income, 1000000);
+    });
+    t("saveFixedSalary parses, saves, and clears", function(){
+      reset(); view = "home"; render();
+      document.getElementById("f_salary").value = "20000";
+      saveFixedSalary();
+      eq(state.fixedSalary, 2000000);
+      document.getElementById("f_salary").value = "";
+      saveFixedSalary();
+      eq(state.fixedSalary, 0);
       reset(); render();
     });
 
