@@ -60,12 +60,13 @@ button.danger { color:#c62828; }
   <button data-view="budgets">الميزانيات</button>
   <button data-view="week">الأسبوع</button>
   <button data-view="prices">الأسعار</button>
+  <button data-view="savings">الادخار</button>
   <button data-view="rhythm">الإيقاع</button>
   <button data-view="backup">نسخ احتياطي</button>
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp">نسخة 2026-12-03 خ</div>
+<div id="verstamp">نسخة 2026-12-03 د</div>
 <script>if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 <input type="file" id="stmtFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">
@@ -96,7 +97,7 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
-  return {lang:"ar", fixedSalary:1700000, nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
           openingBalances:{},openingSince:null};
 }
@@ -166,6 +167,7 @@ var EN_DICT = {
 "الهدف": "Target",
 "الفعلي": "Actual",
 "النسبة": "Share",
+"ادخار": "Savings",
 "الاحتياجات": "Needs",
 "الرغبات": "Wants",
 "الادخار": "Savings",
@@ -217,7 +219,6 @@ var EN_DICT = {
 "تصنيف الفئات (لقاعدة 50/30/20)": "Category groups (for the 50/30/20 rule)",
 "احتياجات": "Needs",
 "رغبات": "Wants",
-"ادخار": "Savings",
 "مراجعة الأسبوع": "Weekly review",
 "خصص 15 دقيقة كل أسبوع تراجع فيها الشاشة دي، ودقيقتين كل يوم تسجل فيهم مصروفك.": "Spend 15 minutes each week reviewing this screen, and two minutes a day recording your spending.",
 "مصروف آخر 7 أيام": "Spending in the last 7 days",
@@ -396,6 +397,7 @@ function __toggleLang(){ state.lang = state.lang === "en" ? "ar" : "en"; persist
 var NAV_LABELS = {
   home: ["الرئيسية", "Home"], add: ["إضافة معاملة", "Add"], list: ["المعاملات", "Transactions"],
   budgets: ["الميزانيات", "Budgets"], week: ["الأسبوع", "Week"], prices: ["الأسعار", "Prices"],
+  savings: ["الادخار", "Savings"],
   rhythm: ["الإيقاع", "Rhythm"], backup: ["نسخ احتياطي", "Backup"]
 };
 
@@ -1914,6 +1916,142 @@ function rhythmReport(month, todayIso){
           growth: growth, weekdays: wdList, small: small};
 }
 
+/* ==================== الادخار والأهداف ==================== */
+
+/* ادخار شهر: المصروفات اللي فئتها في مجموعة "ادخار" (زي الفئة الجاهزة ادخار) */
+function savingsMonth(month){
+  var total = 0;
+  for(var i=0;i<state.transactions.length;i++){
+    var t = state.transactions[i];
+    if(t.type !== "expense" || t.date.slice(0,7) !== month) continue;
+    if((state.groups[t.category] || "needs") === "savings") total += t.amount;
+  }
+  return total;
+}
+
+function savingsTotal(){
+  var total = 0;
+  state.transactions.forEach(function(t){
+    if(t.type === "expense" && (state.groups[t.category] || "needs") === "savings") total += t.amount;
+  });
+  return total;
+}
+
+/* معدل الادخار الشهري: متوسط آخر 6 شهور فيهم أي معاملات */
+function savingsRate(){
+  var months = {};
+  state.transactions.forEach(function(t){ months[t.date.slice(0,7)] = 1; });
+  var list = Object.keys(months).sort().slice(-6);
+  if(!list.length) return {rate:0, months:0};
+  var total = 0;
+  list.forEach(function(m){ total += savingsMonth(m); });
+  return {rate: Math.round(total / list.length), months: list.length};
+}
+
+/* كام شهر للمتبقي من الهدف بمعدل معين؛ null لو مفيش معدل */
+function monthsToGoal(remaining, rate){
+  if(remaining <= 0) return 0;
+  if(!(rate > 0)) return null;
+  return Math.ceil(remaining / rate);
+}
+
+var MONTH_NAMES = {
+  ar: ["يناير","فبراير","مارس","أبريل","مايو","يونيو","يوليو","أغسطس","سبتمبر","أكتوبر","نوفمبر","ديسمبر"],
+  en: ["January","February","March","April","May","June","July","August","September","October","November","December"]
+};
+
+function etaMonthName(monthsAhead){
+  var d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + monthsAhead);
+  return MONTH_NAMES[state.lang === "en" ? "en" : "ar"][d.getMonth()] + " " + d.getFullYear();
+}
+
+function setSavingsTarget(){
+  var el = document.getElementById("f_savtarget");
+  var v = el ? el.value.trim() : "";
+  if(!v){ state.savingsTarget = 0; }
+  else {
+    try{ state.savingsTarget = parseAmount(v); }
+    catch(e){ __alertT(e.message); throw e; }
+  }
+  persist(); render();
+}
+
+function setGoalAmount(key){
+  var el = document.getElementById("f_goal_" + key);
+  var v = el ? el.value.trim() : "";
+  if(!state.goals) state.goals = {car:0, apartment:0};
+  if(!v){ state.goals[key] = 0; }
+  else {
+    try{ state.goals[key] = parseAmount(v); }
+    catch(e){ __alertT(e.message); throw e; }
+  }
+  persist(); render();
+}
+
+function goalCard(key, rate){
+  var goals = state.goals || {};
+  var amount = goals[key] || 0;
+  var title = key === "car" ? tw("عربية", "Car") : tw("شقة", "Apartment");
+  var h = '<div class="card" style="background:#eef2f7;color:#1a1a2e"><div class="t" style="font-weight:700;margin-bottom:6px">' + title + '</div>';
+  h += '<label>' + tw("مبلغ الهدف (بالجنيه):", "Goal amount (EGP):") + '</label>'
+    + '<div style="display:flex;gap:8px;align-items:center">'
+    + '<input id="f_goal_' + key + '" dir="ltr" inputmode="decimal" value="' + (amount ? (amount/100) : '') + '" style="flex:1">'
+    + '<button type="button" onclick="setGoalAmount(\'' + key + '\')">' + tw("حفظ", "Save") + '</button></div>';
+  if(!amount){
+    h += '<p class="small">' + tw("اكتب مبلغ الهدف ودوس حفظ، وهنقولك هتوصله إمتى على معدل ادخارك.", "Enter the goal amount and tap save, and we will tell you when you will reach it at your savings rate.") + '</p>';
+  } else if(!(rate.rate > 0)){
+    h += '<p class="small">' + tw("لسه مفيش ادخار متسجل. سجّل أول ادخار بفئة ادخار عشان نحسبلك ميعاد الوصول.", "No savings recorded yet. Record your first saving with the ادخار category so we can estimate the arrival date.") + '</p>';
+  } else {
+    var done = savingsTotal();
+    var remaining = amount - done;
+    if(remaining <= 0){
+      h += '<p class="small">' + tw("مبروك! ادخرت المبلغ كله (", "Congrats! You saved the full amount (") + fmt(done) + ').</p>';
+    } else {
+      var m = monthsToGoal(remaining, rate.rate);
+      h += '<p class="small">' + tw("ادخرت لحد دلوقتي ", "Saved so far ") + fmt(done) + tw(" من ", " of ") + fmt(amount)
+        + ' · ' + tw("الباقي ", "remaining ") + fmt(remaining) + '</p>'
+        + '<p class="small">' + tw("هتوصل لهدفك تقريباً في ", "You should reach your goal around ") + etaMonthName(m)
+        + ' (' + tw("بعد حوالي ", "after about ") + m + ' ' + tw("شهر", "months") + ' / ' + (m*30) + ' ' + tw("يوم", "days") + ')</p>';
+    }
+  }
+  return h + '</div>';
+}
+
+function renderSavings(){
+  var month = currentMonth();
+  var target = state.savingsTarget > 0 ? state.savingsTarget : 0;
+  var saved = savingsMonth(month);
+  var rate = savingsRate();
+  var sub;
+  if(target > 0 && saved >= target){
+    sub = tw("مبروك، حققت هدف الشهر", "Congrats, you hit this month's target")
+      + (saved > target ? ' ' + tw("وزيادة ", "plus ") + fmt(saved - target) : '');
+  } else if(target > 0){
+    sub = tw("الباقي عشان توصل لهدف الشهر: ", "Remaining to reach this month's target: ") + fmt(target - saved);
+  } else {
+    sub = tw("حدّد هدفك الشهري تحت", "Set your monthly target below");
+  }
+  var h = '<h1>' + tw("الادخار", "Savings") + '</h1>';
+  h += '<div class="card income">' + tw("ادخرت الشهر ده", "Saved this month")
+    + '<div class="num">' + fmt(saved) + ' <span style="font-size:14px;font-weight:400">/ ' + fmt(target) + '</span></div>'
+    + barHtml(target > 0 ? Math.round(saved / target * 1000) / 10 : null)
+    + '<div class="sub">' + sub + '</div></div>';
+  h += '<label>' + tw("الهدف الشهري (بالجنيه):", "Monthly target (EGP):") + '</label>'
+    + '<div style="display:flex;gap:8px;align-items:center"><input id="f_savtarget" dir="ltr" inputmode="decimal" value="' + (target ? target/100 : '') + '" placeholder="4000" style="flex:1">'
+    + '<button type="button" onclick="setSavingsTarget()">' + tw("حفظ", "Save") + '</button></div>';
+  h += '<div class="card" style="background:#eef2f7;color:#1a1a2e"><div class="sub">'
+    + (rate.rate > 0
+        ? tw("معدل ادخارك الحالي: ", "Your current savings rate: ") + fmt(rate.rate) + ' ' + tw("شهرياً (متوسط آخر ", "per month (average of the last ") + rate.months + ' ' + tw("شهر)", "months)")
+        : tw("لسه مفيش ادخار متسجل، فمفيش معدل لسه.", "No savings recorded yet, so no rate yet."))
+    + '</div></div>';
+  h += '<h3>' + tw("أهدافك الكبيرة", "Your big goals") + '</h3>';
+  h += goalCard("car", rate);
+  h += goalCard("apartment", rate);
+  return h;
+}
+
 function renderRhythm(){
   var month = currentMonth();
   var r = rhythmReport(month);
@@ -1985,6 +2123,7 @@ function render(){
   else if(view === "budgets") h = renderBudgets();
   else if(view === "week") h = renderWeek();
   else if(view === "prices") h = renderPrices();
+  else if(view === "savings") h = renderSavings();
   else if(view === "rhythm") h = renderRhythm();
   else if(view === "import") h = renderImport();
   else if(view === "backup") h = renderBackup();
@@ -1996,7 +2135,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 خ", "Version 2026-12-03 K");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 د", "Version 2026-12-03 D");
   if(view === "add") fillCats();
 }
 
@@ -2899,6 +3038,58 @@ if(location.search.indexOf("selftest") >= 0){
       saveFixedSalary();
       eq(state.fixedSalary, 0);
       reset(); render();
+    });
+
+    /* ----- الادخار والأهداف ----- */
+    t("savings defaults", function(){
+      var s = defaultState();
+      eq(s.savingsTarget, 400000);
+      eq(s.goals.car, 0); eq(s.goals.apartment, 0);
+    });
+    t("savingsMonth sums savings-group expenses only", function(){
+      reset();
+      addTransaction("expense", 150000, "ادخار", "2026-12-02", "");
+      addTransaction("expense", 50000, "ترفيه", "2026-12-03", "");
+      addTransaction("expense", 80000, "ادخار", "2026-11-15", "");
+      eq(savingsMonth("2026-12"), 150000);
+      eq(savingsMonth("2026-11"), 80000);
+      eq(savingsTotal(), 230000);
+    });
+    t("savingsRate averages months with data", function(){
+      reset();
+      addTransaction("expense", 150000, "ادخار", "2026-12-02", "");
+      addTransaction("expense", 90000, "ادخار", "2026-11-15", "");
+      var r = savingsRate();
+      eq(r.months, 2); eq(r.rate, 120000);
+    });
+    t("monthsToGoal math", function(){
+      eq(monthsToGoal(100000, 25000), 4);
+      eq(monthsToGoal(100001, 25000), 5);
+      eq(monthsToGoal(100000, 0), null);
+      eq(monthsToGoal(0, 25000), 0);
+    });
+    t("savings target and goals save via UI", function(){
+      reset(); view = "savings"; render();
+      document.getElementById("f_savtarget").value = "5000";
+      setSavingsTarget();
+      eq(state.savingsTarget, 500000);
+      document.getElementById("f_goal_car").value = "350000";
+      setGoalAmount("car");
+      eq(state.goals.car, 35000000);
+      reset(); render();
+    });
+    t("savings view bilingual and shows estimate", function(){
+      reset();
+      addTransaction("expense", 150000, "ادخار", todayStr(), "");
+      state.goals.car = 35000000;
+      view = "savings"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("الادخار") >= 0, true);
+      eq(document.getElementById("app").innerHTML.indexOf("هتوصل لهدفك") >= 0, true);
+      state.lang = "en"; render();
+      var h = document.getElementById("app").innerHTML;
+      eq(h.indexOf("Savings") >= 0, true);
+      eq(h.indexOf("around") >= 0, true);
+      state.lang = "ar"; reset(); render();
     });
 
     reset();
