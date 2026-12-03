@@ -49,7 +49,7 @@ button.danger { color:#c62828; }
   .cards { flex-direction:column; }
   h1 { font-size:17px; }
 }
-#verstamp { position:fixed; bottom:4px; left:8px; font-size:11px; color:#8a93a6; background:rgba(255,255,255,.85); padding:1px 6px; border-radius:6px; direction:ltr; z-index:50; pointer-events:none; }
+#verstamp { position:fixed; bottom:4px; left:8px; font-size:11px; color:#8a93a6; background:rgba(255,255,255,.85); padding:1px 6px; border-radius:6px; direction:ltr; z-index:50; cursor:pointer; text-decoration:underline dotted; }
 </style>
 </head>
 <body>
@@ -66,8 +66,27 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp">نسخة 2026-12-03 ذ</div>
-<script>if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-03 ر</div>
+<script>
+if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
+  navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
+    window.__swReg = reg;
+    reg.update().catch(function(){});
+  }).catch(function(){});
+  var __swRefreshed = false;
+  navigator.serviceWorker.addEventListener("controllerchange", function(){
+    if(__swRefreshed) return;
+    __swRefreshed = true;
+    location.reload();
+  });
+}
+function __checkUpdate(){
+  var done = false;
+  setTimeout(function(){ if(!done){ done = true; location.reload(); } }, 3000);
+  if(window.__swReg){ window.__swReg.update().catch(function(){}); }
+  else { done = true; location.reload(); }
+}
+</script>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 <input type="file" id="stmtFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">
 <script>
@@ -2208,7 +2227,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 ذ", "Version 2026-12-03 E");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 ر", "Version 2026-12-03 F") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -3228,6 +3247,16 @@ if(location.search.indexOf("selftest") >= 0){
       eq(h.indexOf("Expected to be left") >= 0, true);
       state.lang = "ar"; render();
       eq(document.getElementById("app").innerHTML.indexOf("رصيد كارت T") >= 0, true);
+      reset(); render();
+    });
+
+    /* ----- التحديث التلقائي ----- */
+    t("update control present and stamp tappable", function(){
+      eq(typeof __checkUpdate, "function");
+      reset(); view = "home"; render();
+      var vs = document.getElementById("verstamp");
+      eq(vs.textContent.indexOf("2026-12-03") >= 0, true);
+      eq(vs.textContent.indexOf("دوس للتحديث") >= 0, true);
       reset(); render();
     });
 
