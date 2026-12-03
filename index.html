@@ -66,7 +66,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-03 ر</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-03 س</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2139,8 +2139,8 @@ function renderSavings(){
     h += '<p class="small">' + tw("سجّل مصاريف الشهر الأول عشان نقدر نتوقع المتبقي.", "Record some spending this month first so we can estimate the leftover.") + '</p>';
   }
   h += '<h3>' + tw("أهدافك الكبيرة", "Your big goals") + '</h3>';
-  h += goalCard("car", rate);
   h += goalCard("apartment", rate);
+  h += goalCard("car", rate);
   return h;
 }
 
@@ -2227,7 +2227,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 ر", "Version 2026-12-03 F") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 س", "Version 2026-12-03 G") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
