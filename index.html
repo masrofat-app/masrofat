@@ -58,10 +58,12 @@ button.danger { color:#c62828; }
   <button data-view="list">المعاملات</button>
   <button data-view="budgets">الميزانيات</button>
   <button data-view="week">الأسبوع</button>
+  <button data-view="prices">الأسعار</button>
+  <button data-view="rhythm">الإيقاع</button>
   <button data-view="backup">نسخ احتياطي</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp">نسخة 2026-12-02 و</div>
+<div id="verstamp">نسخة 2026-12-03 ز</div>
 <script>if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 <input type="file" id="stmtFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">
@@ -587,6 +589,10 @@ function renderAdd(){
       + '<p class="small">لو البنك مش بيديك ملف: افتح صفحة العمليات في موقع البنك، حدّد العمليات وانسخها، والصقها في المربع ده. بيفهم تلقائيًا تنسيق بنك C (Accounts Details) وبنك A (جدول الحركات)، وبيميّز كل عملية باسم بنكها.</p>'
       + '<textarea id="pasteStmt" rows="7" dir="ltr" style="width:100%;font-size:13px" placeholder="2 Dec 2026&#10;IPN-D DEBIT TRANSFER to ...&#10;EGP -3,000.00"></textarea>'
       + '<p><button class="main" onclick="handlePastedStatement()">قراءة النص المُلصق</button></p>';
+    h += '<hr><h3>أو الصق إيصال مشتريات</h3>'
+      + '<p class="small">ابعت صورة الإيصال للمساعدة على تيليجرام وهو هيديك النص جاهز تلصقه هنا. أو اكتب بنفسك: سطر "المحل: اسم المحل" (اختياري)، "التاريخ: 3/12/2026" (اختياري)، "المصدر: نقدي أو بنك a أو بنك c" (اختياري)، وتحتهم كل صنف في سطر مع سعره، مثال: "جبنة رومي 85". تقدر تلصق أكتر من إيصال ورا بعض، وتقدر كمان تكتب مصروف سريع من غير إيصال في سطر واحد زي "كشري 35".</p>'
+      + '<textarea id="pasteReceipt" rows="6" style="width:100%;font-size:14px" placeholder="المحل: KAZYON&#10;جبنة رومي 85&#10;أرز 62.50"></textarea>'
+      + '<p><button class="main" onclick="handlePastedReceipt()">قراءة الإيصال</button></p>';
   }
   return h;
 }
@@ -649,7 +655,7 @@ function renderList(){
         + ' <span class="small">(' + (NATURE_LABELS[t.nature] || 'متغير') + ')</span>'
         + (t.bank ? ' <span class="small">[' + esc(t.bank) + ']</span>' : '') + '</td>'
         + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td>'
-        + '<td>' + esc(t.note) + '</td>'
+        + '<td>' + esc(t.note) + (t.items && t.items.length ? '<div class="small">' + t.items.map(function(ii){ return esc(ii.name) + ' ' + fmt(ii.price); }).join('، ') + '</div>' : '') + '</td>'
         + '<td><button class="link" onclick="startEdit(' + t.id + ')">تعديل</button> | '
         + '<button class="link danger" onclick="askDelete(' + t.id + ')">حذف</button></td></tr>';
     });
@@ -1384,6 +1390,292 @@ function shiftMonth(which, dir){
   render();
 }
 
+
+/* ==================== الإيصالات وتتبع الأسعار وإيقاع الصرف ==================== */
+
+var WEEKDAY_AR = ["الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة","السبت"];
+
+function normItemName(s){
+  return String(s).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+/* تاريخ مرن: 3/12/2026 أو 03-12-2026 أو 2026-12-03 */
+function parseFlexDate(s){
+  s = String(s).trim();
+  var m = s.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})$/);
+  if(m){
+    var d = m[1], mo = m[2], y = m[3];
+    var iso = y + "-" + String(mo).padStart(2,"0") + "-" + String(d).padStart(2,"0");
+    if(validDate(iso)) return iso;
+  }
+  if(validDate(s)) return s;
+  throw new Error("تاريخ مش مفهوم: " + s);
+}
+
+function parseBankField(s){
+  var v = String(s).trim().toLowerCase();
+  if(v === "نقدي" || v === "كاش" || v === "cash") return null;
+  if(v === "بنك a" || v === "a" || v === "بنك أ") return "بنك A";
+  if(v === "بنك c" || v === "c") return "بنك C";
+  throw new Error("مصدر مش معروف: " + s + " (اكتب نقدي أو بنك a أو بنك c)");
+}
+
+/* يحلل نص إيصال واحد أو أكتر. الرأس اختياري؛ كل سطر صنف: "اسم الصنف السعر".
+   سطر "إيصال" لوحده بيفصل بين إيصال وإيصال. */
+function parseReceiptText(text){
+  var lines = String(text).split(/\r?\n/);
+  var blocks = [[]];
+  lines.forEach(function(l){
+    if(/^\s*(إيصال|ايصال)\s*$/.test(l)){
+      if(blocks[blocks.length-1].length) blocks.push([]);
+    } else if(l.trim()){
+      blocks[blocks.length-1].push(l);
+    }
+  });
+  var receipts = [];
+  blocks.forEach(function(bl){
+    if(!bl.length) return;
+    var r = {merchant:"", date:null, bank:null, category:null, items:[]};
+    bl.forEach(function(l){
+      var m;
+      if((m = l.match(/^\s*(المحل|المتجر)\s*[:：]\s*(.+)$/))){ r.merchant = m[2].trim(); return; }
+      if((m = l.match(/^\s*التاريخ\s*[:：]\s*(.+)$/))){ r.date = parseFlexDate(m[1]); return; }
+      if((m = l.match(/^\s*(المصدر|الدفع|البنك)\s*[:：]\s*(.+)$/))){ r.bank = parseBankField(m[2]); return; }
+      if((m = l.match(/^\s*(الفئة|التصنيف)\s*[:：]\s*(.+)$/))){ r.category = m[2].trim(); return; }
+      if(/^\s*(الإجمالي|الاجمالي|إجمالي|اجمالي)\s*[:：]/.test(l)) return;
+      if((m = l.match(/^(.+?)\s+([\d٠-٩]+(?:[.,٫][\d٠-٩]+)?)\s*$/))){
+        r.items.push({name: m[1].trim(), price: parseAmount(m[2])});
+        return;
+      }
+      throw new Error("سطر مش مفهوم: " + l);
+    });
+    if(!r.items.length) throw new Error("إيصال من غير أصناف");
+    receipts.push(r);
+  });
+  if(!receipts.length) throw new Error("مفيش أصناف في النص المُلصق");
+  return receipts;
+}
+
+/* يسجل الإيصال كمعاملة مصروف واحدة بالأصناف جواها (المجموع هو مبلغ المعاملة) */
+function addReceipt(r){
+  var total = 0;
+  r.items.forEach(function(it){ total += it.price; });
+  var date = r.date || todayStr();
+  var desc = r.merchant || r.items.map(function(it){ return it.name; }).join(" ");
+  var cat = r.category || categorize(desc, "expense");
+  var t = addTransaction("expense", total, cat, date,
+                         r.merchant ? ("إيصال: " + r.merchant) : "");
+  t.items = r.items.map(function(it){ return {name: it.name, price: it.price}; });
+  if(r.merchant) t.merchant = r.merchant;
+  if(r.bank) t.bank = r.bank;
+  return t;
+}
+
+function handlePastedReceipt(){
+  var el = document.getElementById("pasteReceipt");
+  var text = el.value;
+  try{
+    var receipts = parseReceiptText(text);
+    var summary = [];
+    receipts.forEach(function(r){
+      var total = 0;
+      r.items.forEach(function(it){ total += it.price; });
+      summary.push((r.merchant || "إيصال") + " - " + r.items.length + " صنف - " + fmt(total) + " جنيه");
+    });
+    if(!confirm("هيتسجل " + receipts.length + " إيصال:\n" + summary.join("\n") + "\n\nتمام؟")) return;
+    receipts.forEach(function(r){ addReceipt(r); });
+    persist();
+    homeMonth = (receipts[0].date || todayStr()).slice(0,7);
+    setView("home");
+  }catch(e){
+    alert("خطأ: " + e.message);
+  }
+}
+
+/* تاريخ أسعار كل صنف: كل مرة اتسجل فيها، آخر سعر، التغيير عن اللي قبله، وأرخص سعر ومكانه */
+function priceHistory(){
+  var map = {};
+  state.transactions.forEach(function(t){
+    if(!t.items || !t.items.length) return;
+    var merchant = t.merchant || String(t.note || "").replace(/^إيصال:\s*/, "");
+    t.items.forEach(function(it){
+      var key = normItemName(it.name);
+      if(!map[key]) map[key] = {name: String(it.name).trim(), entries: []};
+      map[key].entries.push({date: t.date, price: it.price, merchant: merchant});
+    });
+  });
+  var list = Object.keys(map).map(function(k){
+    var v = map[k];
+    v.entries.sort(function(a,b){ return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    var last = v.entries[v.entries.length-1];
+    var prev = v.entries.length > 1 ? v.entries[v.entries.length-2] : null;
+    var min = v.entries[0];
+    v.entries.forEach(function(e){ if(e.price < min.price) min = e; });
+    var change = prev && prev.price > 0 ? Math.round((last.price - prev.price) / prev.price * 1000) / 10 : null;
+    return {name: v.name, count: v.entries.length, last: last, prev: prev, min: min, change: change};
+  });
+  list.sort(function(a,b){
+    var ac = a.change == null ? -1e9 : a.change, bc = b.change == null ? -1e9 : b.change;
+    if(bc !== ac) return bc - ac;
+    return a.name < b.name ? -1 : 1;
+  });
+  return list;
+}
+
+function renderPrices(){
+  var list = priceHistory();
+  var h = '<h1>تتبع الأسعار</h1>'
+    + '<p class="small">الأسعار بتتجمع من الإيصالات اللي بتسجلها (من "إضافة معاملة" ← "الصق إيصال مشتريات"). كل ما تسجل إيصالات أكتر، المقارنة تبقى أدق.</p>';
+  if(!list.length){
+    return h + '<div class="warn">لسه مفيش أصناف متسجلة من إيصالات. ابعت صورة الإيصال للمساعدة على تيليجرام، أو الصق الإيصال بنفسك من شاشة "إضافة معاملة".</div>';
+  }
+  h += '<div class="tablewrap"><table><tr><th>الصنف</th><th>آخر سعر</th><th>التغيير</th><th>أرخص سعر</th></tr>';
+  list.forEach(function(it){
+    var ch = "-";
+    if(it.change != null){
+      var up = it.change > 0;
+      ch = '<span style="color:' + (up ? "#c62828" : (it.change < 0 ? "#2e7d32" : "#666")) + '">'
+         + (up ? "▲ غلى " : (it.change < 0 ? "▼ نزل " : "ثابت "))
+         + (it.change !== 0 ? Math.abs(it.change) + "%" : "") + "</span>";
+    }
+    var minTxt = fmt(it.min.price);
+    if(it.min.merchant) minTxt += " (" + esc(it.min.merchant) + ")";
+    var lastTxt = fmt(it.last.price) + '<div class="small">' + esc(it.last.date) + (it.last.merchant ? " - " + esc(it.last.merchant) : "") + "</div>";
+    h += "<tr><td>" + esc(it.name) + (it.count > 1 ? '<div class="small">' + it.count + " مرات</div>" : "") + "</td>"
+      + "<td>" + lastTxt + "</td><td>" + ch + "</td><td>" + minTxt + "</td></tr>";
+  });
+  h += "</table></div>";
+  return h;
+}
+
+function daysInMonth(month){
+  var y = parseInt(month.slice(0,4),10), m = parseInt(month.slice(5,7),10);
+  return new Date(y, m, 0).getDate();
+}
+
+/* تحليل إيقاع الصرف لشهر معين حتى يوم معين (افتراضيًا النهارده) */
+function rhythmReport(month, todayIso){
+  todayIso = todayIso || todayStr();
+  var dim = daysInMonth(month);
+  var elapsed = todayIso.slice(0,7) === month ? parseInt(todayIso.slice(8,10), 10) : dim;
+  var spent = 0, count = 0;
+  var byWeekday = {};
+  var byCat = {};
+  var small = {count: 0, total: 0};
+  state.transactions.forEach(function(t){
+    if(t.type !== "expense" || t.date.slice(0,7) !== month || t.date > todayIso) return;
+    spent += t.amount; count++;
+    var wd = new Date(t.date + "T00:00:00").getDay();
+    byWeekday[wd] = (byWeekday[wd] || 0) + t.amount;
+    byCat[t.category] = (byCat[t.category] || 0) + t.amount;
+    if(t.amount <= 10000){ small.count++; small.total += t.amount; }
+  });
+  var dailyAvg = elapsed ? Math.round(spent / elapsed) : 0;
+  var forecast = dailyAvg * dim;
+
+  /* متوسط نفس الفترة (أول N يوم) وإجمالي الشهر لحد 3 شهور سابقة */
+  var prevSameDay = [], prevTotals = [];
+  var m2 = prevNext(month)[0];
+  for(var k = 0; k < 3; k++){
+    var s2 = 0, tot2 = 0, any = false;
+    state.transactions.forEach(function(t){
+      if(t.type !== "expense" || t.date.slice(0,7) !== m2) return;
+      any = true; tot2 += t.amount;
+      if(parseInt(t.date.slice(8,10), 10) <= elapsed) s2 += t.amount;
+    });
+    if(any){ prevSameDay.push(s2); prevTotals.push(tot2); }
+    m2 = prevNext(m2)[0];
+  }
+  var avgSameDay = null, avgTotal = null;
+  if(prevSameDay.length){
+    var s = 0, tt = 0;
+    prevSameDay.forEach(function(v){ s += v; });
+    prevTotals.forEach(function(v){ tt += v; });
+    avgSameDay = Math.round(s / prevSameDay.length);
+    avgTotal = Math.round(tt / prevTotals.length);
+  }
+  var pace = avgSameDay && avgSameDay > 0 ? Math.round(spent / avgSameDay * 1000) / 10 : null;
+
+  /* نمو الفئات: الشهر ده مقابل الشهر اللي قبله */
+  var prevMonth = prevNext(month)[0];
+  var prevCat = {};
+  state.transactions.forEach(function(t){
+    if(t.type !== "expense" || t.date.slice(0,7) !== prevMonth) return;
+    prevCat[t.category] = (prevCat[t.category] || 0) + t.amount;
+  });
+  var growth = [];
+  var names = {};
+  Object.keys(byCat).forEach(function(n){ names[n] = 1; });
+  Object.keys(prevCat).forEach(function(n){ names[n] = 1; });
+  Object.keys(names).forEach(function(n){
+    var cur = byCat[n] || 0, prv = prevCat[n] || 0;
+    if(!cur && !prv) return;
+    var pct = prv > 0 ? Math.round((cur - prv) / prv * 1000) / 10 : null;
+    growth.push({name: n, cur: cur, prev: prv, pct: pct});
+  });
+  growth.sort(function(a,b){ return (b.cur - b.prev) - (a.cur - a.prev); });
+
+  var wdList = Object.keys(byWeekday).map(function(w){
+    return {name: WEEKDAY_AR[parseInt(w,10)], amount: byWeekday[w]};
+  }).sort(function(a,b){ return b.amount - a.amount; });
+
+  return {month: month, elapsed: elapsed, dim: dim, spent: spent, count: count,
+          dailyAvg: dailyAvg, forecast: forecast, pace: pace,
+          avgSameDay: avgSameDay, avgTotal: avgTotal, prevMonths: prevTotals.length,
+          growth: growth, weekdays: wdList, small: small};
+}
+
+function renderRhythm(){
+  var month = currentMonth();
+  var r = rhythmReport(month);
+  var h = '<h1>إيقاع الصرف - ' + esc(month) + '</h1>'
+    + '<p class="small">تحليل لحد يوم ' + r.elapsed + ' من الشهر (' + r.count + ' معاملة).</p>'
+    + '<div class="cards">'
+    + '<div class="card expense">مصروف الشهر لحد دلوقتي<div class="num">' + fmt(r.spent) + '</div><div class="sub">متوسط يومي ' + fmt(r.dailyAvg) + '</div></div>'
+    + '<div class="card net">توقع آخر الشهر<div class="num">' + fmt(r.forecast) + '</div><div class="sub">لو ماشي بنفس الإيقاع (' + r.dim + ' يوم)</div></div>'
+    + '</div>';
+  if(r.pace != null){
+    var fast = r.pace > 110, slow = r.pace < 90;
+    h += '<div class="' + (fast ? "err" : "ok") + '">إيقاعك أسرع من المعتاد بنسبة ' + r.pace + "%"
+      + " مقارنة بنفس الفترة من آخر " + r.prevMonths + " شهر"
+      + (fast ? " - انتبه، لو فضلت كده هتعدي المعتاد." : (slow ? " - أحسن من المعتاد، كمل." : " - ماشي في المعدل الطبيعي."))
+      + "</div>";
+    if(r.avgTotal != null && r.forecast > Math.round(r.avgTotal * 1.1)){
+      h += '<div class="warn">التوقع لآخر الشهر (' + fmt(r.forecast) + ") أعلى من متوسط شهورك (" + fmt(r.avgTotal) + ") بأكتر من 10%.</div>";
+    }
+  } else if(r.prevMonths > 0){
+    h += '<div class="warn">في أول ' + r.elapsed + ' يوم من الشهور السابقة مكانش فيه مصاريف متسجلة، فمفيش نسبة مقارنة مفيدة لسه.</div>';
+  } else {
+    h += '<div class="warn">محتاج بيانات شهر سابق على الأقل علشان أقارن الإيقاع. كمّل تسجيل والمقارنة هتظهر لوحدها.</div>';
+  }
+  if(r.weekdays.length){
+    h += '<h3>الصرف حسب يوم الأسبوع</h3><div class="tablewrap"><table><tr><th>اليوم</th><th>المصروف</th></tr>';
+    r.weekdays.forEach(function(w){
+      h += "<tr><td>" + esc(w.name) + "</td><td>" + fmt(w.amount) + "</td></tr>";
+    });
+    h += "</table></div>";
+  }
+  if(r.growth.length){
+    h += '<h3>الفئات مقارنة بالشهر اللي فات</h3><div class="tablewrap"><table><tr><th>الفئة</th><th>الشهر ده</th><th>اللي فات</th><th>التغيير</th></tr>';
+    r.growth.forEach(function(g){
+      var pct = g.pct == null ? '<span class="small">جديدة</span>'
+        : '<span style="color:' + (g.pct > 0 ? "#c62828" : (g.pct < 0 ? "#2e7d32" : "#666")) + '">'
+          + (g.pct > 0 ? "+" : "") + g.pct + "%</span>";
+      h += "<tr><td>" + esc(g.name) + "</td><td>" + fmt(g.cur) + "</td><td>" + fmt(g.prev) + "</td><td>" + pct + "</td></tr>";
+    });
+    h += "</table></div>";
+  }
+  if(r.small.count){
+    h += '<h3>المصاريف الصغيرة (100 جنيه أو أقل)</h3>'
+      + '<div class="warn">' + r.small.count + " مصروف صغير الشهر ده، مجموعهم " + fmt(r.small.total)
+      + " جنيه. دول اللي بيتجمعوا من غير ما تحس.</div>";
+  }
+  if(!r.count){
+    h += '<div class="warn">لسه مفيش مصاريف متسجلة الشهر ده.</div>';
+  }
+  return h;
+}
+
 function setView(v){
   if(v !== "add") editingId = null;
   view = v;
@@ -1399,6 +1691,8 @@ function render(){
   else if(view === "list") app.innerHTML = renderList();
   else if(view === "budgets") app.innerHTML = renderBudgets();
   else if(view === "week") app.innerHTML = renderWeek();
+  else if(view === "prices") app.innerHTML = renderPrices();
+  else if(view === "rhythm") app.innerHTML = renderRhythm();
   else if(view === "import") app.innerHTML = renderImport();
   else if(view === "backup") app.innerHTML = renderBackup();
   if(view === "add") fillCats();
@@ -1608,7 +1902,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(openingBalance("2027-01"), 200000);
     });
     t("version stamp + opening editor always visible", function(){
-      eq(document.getElementById("verstamp").textContent.indexOf("2026-12-02") >= 0, true);
+      eq(document.getElementById("verstamp").textContent.indexOf("2026-12-03") >= 0, true);
       reset();
       homeMonth = "2026-12";
       var h = renderBankBreakdown();
@@ -2125,6 +2419,126 @@ if(location.search.indexOf("selftest") >= 0){
       var mix2 = parseBankSms("خصم 139.90 جم من حساب فى 21/10 KAZYON الرصيد المتاح جم 2045.95\nتم اضافة 100.00 جم إلى حساب يوم 20/10 - تحويل");
       eq(mix2.items.length, 2);
       eq(mix2.items[0].type, "expense"); eq(mix2.items[1].type, "income");
+    });
+
+
+    /* ----- الإيصالات وتتبع الأسعار ----- */
+    t("parseReceiptText full block", function(){
+      var rs = parseReceiptText("إيصال\nالمحل: سوبر ماركت التوحيد\nالتاريخ: 3/12/2026\nالمصدر: بنك a\nالفئة: أكل ومشروبات\nجبنة رومي 85\nأرز 2 كيلو 62.50\nالإجمالي: 147.50");
+      eq(rs.length, 1);
+      eq(rs[0].merchant, "سوبر ماركت التوحيد");
+      eq(rs[0].date, "2026-12-03");
+      eq(rs[0].bank, "بنك A");
+      eq(rs[0].category, "أكل ومشروبات");
+      eq(rs[0].items.length, 2);
+      eq(rs[0].items[0].price, 8500);
+      eq(rs[0].items[1].price, 6250);
+    });
+    t("parseReceiptText quick line (no header)", function(){
+      var rs = parseReceiptText("كشري 35");
+      eq(rs.length, 1);
+      eq(rs[0].items.length, 1);
+      eq(rs[0].items[0].name, "كشري");
+      eq(rs[0].items[0].price, 3500);
+      eq(rs[0].date, null);
+      eq(rs[0].bank, null);
+    });
+    t("parseReceiptText multiple receipts", function(){
+      var rs = parseReceiptText("إيصال\nالمحل: محل أ\nسكر 40\nإيصال\nالمحل: محل ب\nلبن 25\nجبنة 30");
+      eq(rs.length, 2);
+      eq(rs[0].items.length, 1);
+      eq(rs[1].items.length, 2);
+    });
+    t("parseReceiptText rejects bad line", function(){
+      var ok = false;
+      try{ parseReceiptText("سطر من غير سعر"); }catch(e){ ok = true; }
+      if(!ok) throw new Error("accepted bad line");
+    });
+    t("parseReceiptText arabic digits price", function(){
+      var rs = parseReceiptText("عيش ٥");
+      eq(rs[0].items[0].price, 500);
+    });
+    t("addReceipt stores items and exact total", function(){
+      reset();
+      var r = parseReceiptText("المحل: محل الاختبار\nجبنة 10.10\nزيت 20.20")[0];
+      var tx = addReceipt(r);
+      eq(tx.amount, 3030);
+      eq(tx.items.length, 2);
+      eq(tx.items[1].name, "زيت");
+      eq(tx.merchant, "محل الاختبار");
+      eq(monthReport(todayStr().slice(0,7)).expense, 3030);
+    });
+    t("priceHistory detects increase and cheapest", function(){
+      reset();
+      addReceipt(parseReceiptText("المحل: محل أ\nالتاريخ: 1/12/2026\nسكر 40")[0]);
+      addReceipt(parseReceiptText("المحل: محل ب\nالتاريخ: 5/12/2026\nسكر 48")[0]);
+      var ph = priceHistory();
+      eq(ph.length, 1);
+      eq(ph[0].change, 20);
+      eq(ph[0].min.price, 4000);
+      eq(ph[0].min.merchant, "محل أ");
+      eq(ph[0].last.price, 4800);
+    });
+    t("priceHistory single entry has no change", function(){
+      reset();
+      addReceipt(parseReceiptText("لبن 25")[0]);
+      var ph = priceHistory();
+      eq(ph[0].change, null);
+      eq(ph[0].count, 1);
+    });
+    /* ----- إيقاع الصرف ----- */
+    t("rhythm forecast math", function(){
+      reset();
+      for(var d = 1; d <= 10; d++)
+        addTransaction("expense", 30000, "أخرى", "2026-12-" + String(d).padStart(2,"0"), "");
+      var r = rhythmReport("2026-12", "2026-12-10");
+      eq(r.spent, 300000);
+      eq(r.elapsed, 10);
+      eq(r.dailyAvg, 30000);
+      eq(r.forecast, 30000 * 31);
+    });
+    t("rhythm pace vs previous months", function(){
+      reset();
+      addTransaction("expense", 10000, "أخرى", "2026-11-01", "");
+      addTransaction("expense", 10000, "أخرى", "2026-11-20", "");
+      addTransaction("expense", 40000, "أخرى", "2026-12-01", "");
+      var r = rhythmReport("2026-12", "2026-12-02");
+      eq(r.avgSameDay, 10000);
+      eq(r.pace, 400);
+    });
+    t("rhythm weekday sums", function(){
+      reset();
+      addTransaction("expense", 10000, "أخرى", "2026-12-05", ""); /* سبت */
+      addTransaction("expense", 20000, "أخرى", "2026-12-06", ""); /* أحد */
+      var r = rhythmReport("2026-12", "2026-12-06");
+      eq(r.weekdays[0].name, "الأحد");
+      eq(r.weekdays[0].amount, 20000);
+      eq(r.weekdays[1].name, "السبت");
+    });
+    t("rhythm small repeated spends", function(){
+      reset();
+      addTransaction("expense", 5000, "أخرى", "2026-12-01", "");
+      addTransaction("expense", 9000, "أخرى", "2026-12-02", "");
+      addTransaction("expense", 20000, "أخرى", "2026-12-03", "");
+      var r = rhythmReport("2026-12", "2026-12-03");
+      eq(r.small.count, 2);
+      eq(r.small.total, 14000);
+    });
+    t("rhythm category growth", function(){
+      reset();
+      addTransaction("expense", 10000, "مواصلات", "2026-11-10", "");
+      addTransaction("expense", 30000, "مواصلات", "2026-12-10", "");
+      var r = rhythmReport("2026-12", "2026-12-31");
+      eq(r.growth[0].name, "مواصلات");
+      eq(r.growth[0].pct, 200);
+    });
+    t("rhythm excludes income and future dates", function(){
+      reset();
+      addTransaction("income", 99900, "راتب", "2026-12-01", "");
+      addTransaction("expense", 10000, "أخرى", "2026-12-20", "");
+      var r = rhythmReport("2026-12", "2026-12-05");
+      eq(r.spent, 0);
+      eq(r.count, 0);
     });
 
     reset();
