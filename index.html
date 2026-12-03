@@ -62,9 +62,10 @@ button.danger { color:#c62828; }
   <button data-view="prices">الأسعار</button>
   <button data-view="rhythm">الإيقاع</button>
   <button data-view="backup">نسخ احتياطي</button>
+  <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp">نسخة 2026-12-03 ز</div>
+<div id="verstamp">نسخة 2026-12-03 ح</div>
 <script>if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){navigator.serviceWorker.register("sw.js").catch(function(){});}</script>
 <input type="file" id="importFile" accept=".json,application/json" style="display:none">
 <input type="file" id="stmtFile" accept=".csv,.txt,.xls,.xlsx" style="display:none">
@@ -95,7 +96,7 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
-  return {nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
           openingBalances:{},openingSince:null};
 }
@@ -125,6 +126,273 @@ function migrate(){
   if(changed) persist();
 }
 migrate();
+
+/* ==================== اللغة (عربي / English) ==================== */
+
+var EN_DICT = {
+"الرصيد الحالي لكل بنك (رصيد البداية + معاملاته من أول": "Current balance per bank (opening balance + its transactions since",
+"أي معاملة قبل الشهر ده بتتسجل كتاريخ بس، ومبتغيرش الأرصدة.": "Transactions before this month are kept as history only and do not change balances.",
+"رصيد البداية لكل بنك": "Opening balance per bank",
+"شهر بداية التتبع": "Tracking start month",
+"بنك A - رصيد البداية يوم": "Bank A - opening balance on",
+"أو اكتب رصيد بنك A الحالي دلوقتي وهو يحسبها": "Or enter Bank A's current balance and it will be computed for you",
+"بنك C - رصيد البداية يوم": "Bank C - opening balance on",
+"أو اكتب رصيد بنك C الحالي دلوقتي وهو يحسبها": "Or enter Bank C's current balance and it will be computed for you",
+"نقدي (كاش في جيبك) - رصيد البداية": "Cash (in your pocket) - opening balance",
+"حفظ رصيد البداية": "Save opening balance",
+"لو كتبت رصيدك الحالي في البنك، التطبيق هيطرح منه معاملات البنك من أول الشهر ويحسب رصيد البداية لوحده. الرصيد ده بيتضاف للمرحّل في كل شهر.": "If you enter your current bank balance, the app subtracts this month's bank transactions and computes the opening balance itself. This balance is added to the carry-over every month.",
+"مثال: 15000.00": "e.g. 15000.00",
+"تقرير شهر": "Month report",
+"← الشهر السابق": "← Previous month",
+"الشهر التالي →": "Next month →",
+"مرحّل من الشهور السابقة": "Carried over from previous months",
+"إجمالي الدخل - إجمالي المصروفات": "Total income minus total expenses",
+"إجمالي المصروفات": "Total expenses",
+"إجمالي الدخل": "Total income",
+"دخل الشهر": "This month's income",
+"الصافي (رصيد آخر الشهر)": "Net (end-of-month balance)",
+"ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)": "Fixed and variable (this month's income and expenses, excluding carry-over)",
+"قاعدة 50/30/20 (على دخل الشهر": "50/30/20 rule (on this month's income",
+"سجّل دخل الشهر الأول عشان تظهر النسب.": "Record this month's income first to see the percentages.",
+"المصروفات حسب الفئة": "Expenses by category",
+"المصروفات": "Expenses",
+"الدخل": "Income",
+"الجزء": "Portion",
+"الهدف": "Target",
+"الفعلي": "Actual",
+"النسبة": "Share",
+"الاحتياجات": "Needs",
+"الرغبات": "Wants",
+"الادخار": "Savings",
+"الفئة": "Category",
+"المصروف": "Spent",
+"الميزانية": "Budget",
+"المتبقي": "Remaining",
+"⚠ تجاوزت": "⚠ Over",
+"آخر المعاملات": "Latest transactions",
+"هذا الشهر": "this month",
+"التاريخ": "Date",
+"النوع": "Type",
+"المبلغ": "Amount",
+"ملاحظة": "Note",
+"لا توجد معاملات هذا الشهر. اضغط \"إضافة معاملة\" لتبدأ.": "No transactions this month. Tap \"Add transaction\" to start.",
+"تعديل المعاملة رقم": "Edit transaction no.",
+"إضافة معاملة": "Add transaction",
+"ثابت ولا متغير؟ (ثابت: مثل المرتب والإيجار)": "Fixed or variable? (Fixed: like salary or rent)",
+"الفئة (اختر أو اكتب فئة جديدة)": "Category (choose or type a new one)",
+"منين؟ (كاش ولا بنك)": "From where? (cash or bank)",
+"نقدي": "Cash",
+"نقدي (كاش)": "Cash",
+"بنك A": "Bank A",
+"بنك C": "Bank C",
+"ملاحظة (اختياري)": "Note (optional)",
+"أو استورد كشف حساب بنكي": "Or import a bank statement",
+"اختار ملف الكشف (Excel أو CSV) من البنك — هيقرأ المعاملات ويقسمها دخل ومصروف لوحده، وتراجعها قبل ما تتسجل.": "Choose the statement file (Excel or CSV) from the bank - it reads the transactions and splits them into income and expenses, and you review them before saving.",
+"PDF مش مدعوم: لو الكشف PDF، حمّله Excel أو CSV من موقع البنك أو التطبيق.": "PDF is not supported: if the statement is a PDF, download it as Excel or CSV from the bank's website or app.",
+"اختيار ملف كشف الحساب": "Choose statement file",
+"أو الصق نص العمليات": "Or paste the transactions text",
+"لو البنك مش بيديك ملف: افتح صفحة العمليات في موقع البنك، حدّد العمليات وانسخها، والصقها في المربع ده. بيفهم تلقائيًا تنسيق بنك C (Accounts Details) وبنك A (جدول الحركات)، وبيميّز كل عملية باسم بنكها.": "If the bank does not give you a file: open the transactions page on the bank's website, select the transactions and copy them, then paste them in this box. It automatically understands Bank C (Accounts Details) and Bank A (transactions table) formats, and labels each transaction with its bank.",
+"قراءة النص المُلصق": "Read pasted text",
+"أو الصق إيصال مشتريات": "Or paste a purchase receipt",
+"ابعت صورة الإيصال للمساعدة على تيليجرام وهو هيديك النص جاهز تلصقه هنا. أو اكتب بنفسك: سطر \"المحل: اسم المحل\" (اختياري)، \"التاريخ: 3/12/2026\" (اختياري)، \"المصدر: نقدي أو بنك a أو بنك c\" (اختياري)، وتحتهم كل صنف في سطر مع سعره، مثال: \"جبنة رومي 85\". تقدر تلصق أكتر من إيصال ورا بعض، وتقدر كمان تكتب مصروف سريع من غير إيصال في سطر واحد زي \"كشري 35\".": "Send the receipt photo to the assistant on Telegram and it will give you ready text to paste here. Or type it yourself: a \"المحل: store name\" line (optional), \"التاريخ: 3/12/2026\" (optional), \"المصدر: نقدي or بنك a or بنك c\" (optional), then each item on its own line with its price, e.g. \"جبنة رومي 85\". You can paste several receipts in a row, and you can also write a quick no-receipt expense in one line like \"كشري 35\".",
+"قراءة الإيصال": "Read receipt",
+"معاملات شهر": "Transactions for",
+"شهر آخر:": "Another month:",
+"تصدير Excel (CSV) لهذا الشهر": "Export Excel (CSV) for this month",
+"تعديل": "Edit",
+"حذف": "Delete",
+"لا توجد معاملات في هذا الشهر.": "No transactions in this month.",
+"ميزانيات شهر": "Budgets for",
+"موزّع على الميزانيات": "Allocated to budgets",
+"باقي بدون توزيع": "Left unallocated",
+"الميزانية الصفرية: خلّي الباقي قريب من الصفر، كل جنيه ليه وظيفة (مصروف أو ادخار).": "Zero-based budgeting: keep the remainder near zero - every pound has a job (an expense or savings).",
+"لا توجد ميزانيات لهذا الشهر.": "No budgets for this month.",
+"تحديد / تعديل ميزانية": "Set / edit a budget",
+"حفظ الميزانية": "Save budget",
+"تصنيف الفئات (لقاعدة 50/30/20)": "Category groups (for the 50/30/20 rule)",
+"احتياجات": "Needs",
+"رغبات": "Wants",
+"ادخار": "Savings",
+"مراجعة الأسبوع": "Weekly review",
+"خصص 15 دقيقة كل أسبوع تراجع فيها الشاشة دي، ودقيقتين كل يوم تسجل فيهم مصروفك.": "Spend 15 minutes each week reviewing this screen, and two minutes a day recording your spending.",
+"مصروف آخر 7 أيام": "Spending in the last 7 days",
+"الـ7 أيام اللي قبلهم": "The 7 days before",
+"الفرق": "Difference",
+"مصروفك زاد عن الأسبوع اللي فات": "You spent more than the previous week",
+"مصروفك أقل من أو يساوي الأسبوع اللي فات": "You spent less than or the same as the previous week",
+"معاملات آخر 7 أيام": "Transactions of the last 7 days",
+"لا توجد معاملات في آخر 7 أيام.": "No transactions in the last 7 days.",
+"استيراد كشف حساب": "Import bank statement",
+"لا يوجد ملف. ارجع لـ \"إضافة معاملة\" واختار ملف الكشف.": "No file. Go back to \"Add transaction\" and choose a statement file.",
+"مراجعة كشف الحساب": "Review statement",
+"ظبط الأعمدة (لو القراءة غلط اضغط هنا)": "Adjust columns (tap here if the reading is wrong)",
+"عمود التاريخ": "Date column",
+"عمود الوصف": "Description column",
+"عمود المبلغ (موجب دخل / سالب مصروف)": "Amount column (positive = income / negative = expense)",
+"أو عمود مدين (مصروف)": "Or debit column (expense)",
+"عمود دائن (دخل)": "Credit column (income)",
+"عمود ": "Column ",
+"لو الكشف بعمود مبلغ واحد: اختار \"المبلغ\" وسيب مدين ودائن --. لو بعمودين: اختار مدين ودائن وسيب المبلغ --.": "If the statement has a single amount column: choose \"Amount\" and leave debit and credit as --. If it has two: choose debit and credit and leave amount as --.",
+"مفيش معاملات اتفهمت. ظبط الأعمدة من فوق، أو لو الملف PDF حمّل الكشف Excel أو CSV من موقع البنك.": "No transactions were understood. Adjust the columns above, or if the file is a PDF, download the statement as Excel or CSV from the bank's website.",
+"الملف:": "File:",
+"— اتقرأ": "- read",
+"واتخطّى": "skipped",
+"صف مش مفهوم": "unparsed rows",
+"معاملة محددة": "selected transactions",
+"معاملة مكررة (موجودة عندك أو متكررة في الملف) — مش محددة عشان متتسجلش مرتين.": "duplicate transactions (already saved or repeated in the file) - left unselected so they are not saved twice.",
+"تحويل لحساب أو كارت تابع ليك — مش محدد لأنه مش مصروف حقيقي. لو عايز تسجله حدّده بنفسك.": "transfers to your own account or card - left unselected because they are not real expenses. Select them yourself if you want them.",
+"هيتسجل": "Will be saved",
+"الوصف": "Description",
+"البنك؟": "Bank?",
+"تحويل داخلي؟": "Internal transfer?",
+"مكرر": "Duplicate",
+"استيراد المحدد (": "Import selected (",
+"إلغاء": "Cancel",
+"نص مُلصق من صفحة البنك": "Text pasted from the bank page",
+"تحديد": "Include",
+"نسخ احتياطي وتصدير": "Backup and export",
+"بياناتك محفوظة داخل متصفح كروم على هذا الموبايل.": "Your data is stored inside the Chrome browser on this phone.",
+"لو مسحت بيانات المتصفح أو غيّرت الموبايل بتتمسح.": "If you clear the browser data or change phones, it gets erased.",
+"نزّل نسخة احتياطية كل فترة": "Download a backup regularly",
+"واحتفظ بيها (مثلاً على تيليجرام Saved Messages أو جوجل درايف).": "and keep it safe (for example in Telegram Saved Messages or Google Drive).",
+"⬇ تنزيل نسخة احتياطية (JSON)": "⬇ Download backup (JSON)",
+"⬆ استرجاع نسخة احتياطية": "⬆ Restore a backup",
+"تصدير كل البيانات Excel (CSV)": "Export all data to Excel (CSV)",
+"مسح كل البيانات نهائيًا": "Erase all data permanently",
+"هيمسح كل المعاملات والميزانيات نهائيًا. متأكد؟": "This will permanently erase all transactions and budgets. Are you sure?",
+"متأكد 100%؟ لو معندكش نسخة احتياطية البيانات مش هترجع.": "100% sure? Without a backup, the data cannot be recovered.",
+"الاستيراد هيستبدل كل البيانات الحالية (": "Import will replace all current data (",
+"معاملة في النسخة). متأكد؟": "transactions in the backup). Are you sure?",
+"تم الاستيراد بنجاح.": "Import completed successfully.",
+"الملف فاضي أو مش متقروء.": "The file is empty or unreadable.",
+"مش قادر أقرا الملف:": "Could not read the file:",
+"خطأ:": "Error:",
+"الصق نص الكشف الأول في المربع.": "Paste the statement text in the box first.",
+"مش قادر أفهم النص. انسخ منطقة العمليات كلها من صفحة البنك، أو الصق رسايل SMS البنك، واضغط قراءة تاني.": "I could not understand the text. Copy the whole transactions area from the bank page, or paste bank SMS messages, and tap read again.",
+"اتسجلت ": "Saved ",
+"معاملة بنجاح.": "transactions successfully.",
+"حذف المعاملة:": "Delete transaction:",
+"تتبع الأسعار": "Price tracking",
+"الأسعار بتتجمع من الإيصالات اللي بتسجلها (من \"إضافة معاملة\" ← \"الصق إيصال مشتريات\"). كل ما تسجل إيصالات أكتر، المقارنة تبقى أدق.": "Prices are collected from the receipts you save (from \"Add transaction\" <- \"Paste a purchase receipt\"). The more receipts you save, the more accurate the comparison.",
+"لسه مفيش أصناف متسجلة من إيصالات. ابعت صورة الإيصال للمساعدة على تيليجرام، أو الصق الإيصال بنفسك من شاشة \"إضافة معاملة\".": "No items saved from receipts yet. Send the receipt photo to the assistant on Telegram, or paste the receipt yourself from the \"Add transaction\" screen.",
+"الصنف": "Item",
+"آخر سعر": "Last price",
+"التغيير": "Change",
+"أرخص سعر": "Cheapest",
+"▲ غلى": "▲ Up",
+"▼ نزل": "▼ Down",
+"مستقر": "Stable",
+" مرات": " times",
+"إيقاع الصرف": "Spending rhythm",
+"تحليل لحد يوم": "Analysis up to day",
+"من الشهر (": "of the month (",
+"مصروف الشهر لحد دلوقتي": "Spent this month so far",
+"متوسط يومي": "daily average",
+"توقع آخر الشهر": "Month-end forecast",
+"لو ماشي بنفس الإيقاع (": "if you keep the same pace (",
+"إيقاعك أسرع من المعتاد بنسبة": "Your pace is faster than usual at",
+"مقارنة بنفس الفترة من آخر": "compared with the same period of the last",
+"انتبه، لو فضلت كده هتعدي المعتاد.": "watch out - at this pace you will exceed your usual spending.",
+"أحسن من المعتاد، كمل.": "better than usual - keep it up.",
+"ماشي في المعدل الطبيعي.": "right on your normal pace.",
+"التوقع لآخر الشهر (": "The month-end forecast (",
+"أعلى من متوسط شهورك (": "is higher than your monthly average (",
+"بأكتر من 10%.": "by more than 10%.",
+"يوم من الشهور السابقة مكانش فيه مصاريف متسجلة، فمفيش نسبة مقارنة مفيدة لسه.": "days of previous months had no recorded spending, so no useful comparison yet.",
+"في أول": "In the first",
+"محتاج بيانات شهر سابق على الأقل علشان أقارن الإيقاع. كمّل تسجيل والمقارنة هتظهر لوحدها.": "I need at least one previous month of data to compare pace. Keep recording and the comparison will appear by itself.",
+"الصرف حسب يوم الأسبوع": "Spending by weekday",
+"اليوم": "Day",
+"الفئات مقارنة بالشهر اللي فات": "Categories vs last month",
+"الشهر ده": "This month",
+"اللي فات": "Last month",
+"جديدة": "new",
+"المصاريف الصغيرة (100 جنيه أو أقل)": "Small expenses (100 EGP or less)",
+"مصروف صغير الشهر ده، مجموعهم": "small expenses this month, totaling",
+"جنيه. دول اللي بيتجمعوا من غير ما تحس.": "EGP. These are the ones that quietly add up.",
+"لسه مفيش مصاريف متسجلة الشهر ده.": "No expenses recorded this month yet.",
+"الأحد": "Sunday",
+"الاثنين": "Monday",
+"الثلاثاء": "Tuesday",
+"الأربعاء": "Wednesday",
+"الخميس": "Thursday",
+"الجمعة": "Friday",
+"السبت": "Saturday",
+"سطر مش مفهوم:": "Unrecognized line:",
+"إيصال من غير أصناف": "A receipt with no items",
+"مفيش أصناف في النص المُلصق": "No items in the pasted text",
+"تاريخ مش مفهوم:": "Unrecognized date:",
+"مصدر مش معروف:": "Unknown source:",
+"(اكتب نقدي أو بنك a أو بنك c)": "(write نقدي or بنك a or بنك c)",
+"إيصال:": "Receipt:",
+" صنف - ": " items - ",
+"تمام؟": "OK?",
+"مبلغ غير صالح:": "Invalid amount:",
+"المبلغ لازم يكون أكبر من صفر": "Amount must be greater than zero",
+"نوع غير صالح": "Invalid type",
+"تاريخ غير صالح": "Invalid date",
+"الطبيعة لازم تكون ثابت أو متغير": "Nature must be fixed or variable",
+"اسم الفئة فاضي": "Category name is empty",
+"المعاملة غير موجودة": "Transaction not found",
+"شهر غير صالح": "Invalid month",
+"معاملة": "transactions",
+"شهر": "month",
+"الفئة غير موجودة": "Category not found",
+"الملف ليس نسخة احتياطية صالحة": "The file is not a valid backup",
+"مكتبة قراءة Excel مش موجودة": "The Excel reader library is missing",
+"أكل ومشروبات": "Food & drinks",
+"مواصلات": "Transport",
+"سكن": "Housing",
+"فواتير": "Bills",
+"صحة": "Health",
+"تسوق": "Shopping",
+"ترفيه": "Entertainment",
+"تعليم": "Education",
+"التزامات": "Obligations",
+"دخل إضافي": "Extra income",
+"راتب": "Salary",
+"هدية": "Gift",
+"أخرى": "Other",
+"مصروف": "Expense",
+"دخل": "Income",
+"مصروف ": "Expense ",
+"دخل ": "Income ",
+"ثابت": "Fixed",
+"متغير": "Variable",
+"(متغير)": "(variable)",
+"(ثابت)": "(fixed)",
+"تسجيل": "Save",
+"حفظ": "Save",
+"نسخة": "Version"
+};
+var EN_KEYS = Object.keys(EN_DICT).sort(function(a,b){ return b.length - a.length; });
+
+/* يترجم النصوص العربية في HTML للإنجليزي. بيترجم التكست نودس بس (اللي خارج الوسوم)،
+   فمبيقربش attributes زي value و onclick - البيانات بتفضل زي ما هي. */
+function TR(html){
+  if(state.lang !== "en" || html == null) return html;
+  var parts = String(html).split(/(<[^>]*>)/g);
+  for(var i = 0; i < parts.length; i += 2){
+    var seg = parts[i];
+    if(!seg || !/[\u0600-\u06FF]/.test(seg)) continue;
+    for(var k = 0; k < EN_KEYS.length; k++){
+      if(seg.indexOf(EN_KEYS[k]) >= 0) seg = seg.split(EN_KEYS[k]).join(EN_DICT[EN_KEYS[k]]);
+    }
+    parts[i] = seg;
+  }
+  return parts.join("");
+}
+
+function tw(ar, en){ return state.lang === "en" ? en : ar; }
+function __alertT(m){ alert(TR(m)); }
+function __confirmT(m){ return confirm(TR(m)); }
+function __toggleLang(){ state.lang = state.lang === "en" ? "ar" : "en"; persist(); render(); }
+
+var NAV_LABELS = {
+  home: ["الرئيسية", "Home"], add: ["إضافة معاملة", "Add"], list: ["المعاملات", "Transactions"],
+  budgets: ["الميزانيات", "Budgets"], week: ["الأسبوع", "Week"], prices: ["الأسعار", "Prices"],
+  rhythm: ["الإيقاع", "Rhythm"], backup: ["نسخ احتياطي", "Backup"]
+};
 
 /* ==================== أدوات الأرقام والتواريخ ==================== */
 
@@ -354,7 +622,7 @@ function saveOpeningBalances(){
         var v = parseOpeningAmount(el.value);
         if(v) ob[p[2]] = v;
       }
-    }catch(e){ alert(e.message); throw e; }
+    }catch(e){ __alertT(e.message); throw e; }
   });
   state.openingBalances = ob;
   persist(); render();
@@ -634,7 +902,7 @@ function saveTransaction(ev){
     homeMonth = fields.date.slice(0,7);
     setView("home");
   }catch(e){
-    alert("خطأ: " + e.message);
+    __alertT("خطأ: " + e.message);
   }
   return false;
 }
@@ -672,7 +940,7 @@ function startEdit(id){ editingId = id; setView("add"); }
 function askDelete(id){
   var t = getTransaction(id);
   if(!t) return;
-  if(confirm("حذف المعاملة: " + TYPE_LABELS[t.type] + " " + fmt(t.amount) + " - " + t.category + "؟")){
+  if(__confirmT("حذف المعاملة: " + TYPE_LABELS[t.type] + " " + fmt(t.amount) + " - " + t.category + "؟")){
     deleteTransaction(id); persist(); render();
   }
 }
@@ -732,7 +1000,7 @@ function renderWeek(){
   var h = '<h1>مراجعة الأسبوع</h1>'
     + '<p class="small">خصص 15 دقيقة كل أسبوع تراجع فيها الشاشة دي، ودقيقتين كل يوم تسجل فيهم مصروفك.</p>'
     + '<div class="cards">'
-    + '<div class="card expense">مصروف آخر 7 أيام<div class="num">' + fmt(w.cur.expense) + '</div><div class="sub">من ' + esc(w.startCur) + ' حتى ' + esc(w.end) + ' · ' + w.cur.count + ' معاملة</div></div>'
+    + '<div class="card expense">مصروف آخر 7 أيام<div class="num">' + fmt(w.cur.expense) + '</div><div class="sub">' + tw('من ', 'from ') + esc(w.startCur) + tw(' حتى ', ' to ') + esc(w.end) + ' · ' + w.cur.count + ' ' + tw('معاملة', 'transactions') + '</div></div>'
     + '<div class="card net">الـ7 أيام اللي قبلهم<div class="num">' + fmt(w.prev.expense) + '</div><div class="sub">' + w.prev.count + ' معاملة</div></div>'
     + '<div class="card net">الفرق<div class="num" style="color:' + (diff > 0 ? '#c62828' : '#2e7d32') + '">' + diffTxt + '</div><div class="sub">' + (diff > 0 ? 'مصروفك زاد عن الأسبوع اللي فات' : 'مصروفك أقل من أو يساوي الأسبوع اللي فات') + '</div></div>'
     + '</div>';
@@ -757,7 +1025,7 @@ function saveBudget(ev){
     setBudget(document.getElementById("b_category").value, budMonth,
               parseAmount(document.getElementById("b_amount").value));
     persist(); render();
-  }catch(e){ alert("خطأ: " + e.message); }
+  }catch(e){ __alertT("خطأ: " + e.message); }
   return false;
 }
 
@@ -945,7 +1213,7 @@ function handleStatementBuffer(fileName, buf){
 }
 function startImport(fileName, rows){
   rows = (rows || []).filter(function(r){ return r && r.some(function(c){ return String(c).trim() !== ""; }); });
-  if(!rows.length){ alert("الملف فاضي أو مش متقروء."); return; }
+  if(!rows.length){ __alertT("الملف فاضي أو مش متقروء."); return; }
   var headerIdx = detectHeader(rows);
   imp = { fileName:fileName, rows:rows, headerIdx:headerIdx,
           mapping:detectMapping(rows, headerIdx), items:[], skipped:0 };
@@ -1209,7 +1477,7 @@ function flagCrossBankInternal(items){
 function handlePastedStatement(){
   var ta = document.getElementById("pasteStmt");
   var text = ta ? ta.value : "";
-  if(!text.trim()){ alert("الصق نص الكشف الأول في المربع."); return; }
+  if(!text.trim()){ __alertT("الصق نص الكشف الأول في المربع."); return; }
   var fmt2 = detectStatementFormat(text);
   var parsers = { sms:parseBankSms, banka:parseBankAText, bankc:parsePastedStatement };
   var res = fmt2 ? parsers[fmt2](text) : {items:[], skipped:0};
@@ -1220,7 +1488,7 @@ function handlePastedStatement(){
       if(alt.items.length){ res = alt; break; }
     }
   }
-  if(!res.items.length){ alert("مش قادر أفهم النص. انسخ منطقة العمليات كلها من صفحة البنك، أو الصق رسايل SMS البنك، واضغط قراءة تاني."); return; }
+  if(!res.items.length){ __alertT("مش قادر أفهم النص. انسخ منطقة العمليات كلها من صفحة البنك، أو الصق رسايل SMS البنك، واضغط قراءة تاني."); return; }
   flagImportDups(res.items);
   flagCrossBankInternal(res.items);
   var bankName = res.items.length && res.items[0].bank ? res.items[0].bank : "";
@@ -1312,7 +1580,7 @@ function renderImport(){
       + '</div>'
       + (nDup ? '<p class="small">' + nDup + ' معاملة مكررة (موجودة عندك أو متكررة في الملف) — مش محددة عشان متتسجلش مرتين.</p>' : '')
       + (nInt ? '<p class="small">' + nInt + ' تحويل لحساب أو كارت تابع ليك — مش محدد لأنه مش مصروف حقيقي. لو عايز تسجله حدّده بنفسك.</p>' : '')
-      + '<div class="tablewrap"><table><tr><th>تسجيل</th><th>التاريخ</th><th>النوع</th><th>الفئة</th><th>المبلغ</th><th>الوصف</th></tr>';
+      + '<div class="tablewrap"><table><tr><th>تحديد</th><th>التاريخ</th><th>النوع</th><th>الفئة</th><th>المبلغ</th><th>الوصف</th></tr>';
     imp.items.forEach(function(it, i){
       h += '<tr' + (it.dup || it.internal ? ' style="opacity:.5"' : '') + '>'
         + '<td><input type="checkbox" class="imp-inc" data-i="' + i + '"' + (it.include ? ' checked' : '') + '></td>'
@@ -1351,7 +1619,7 @@ function commitImport(){
   imp = null;
   if(maxDate) homeMonth = maxDate.slice(0, 7);
   setView("home");
-  alert("اتسجلت " + n + " معاملة بنجاح.");
+  __alertT("اتسجلت " + n + " معاملة بنجاح.");
 }
 
 function renderBackup(){
@@ -1377,8 +1645,8 @@ function exportCsvMonth(){
   download("masrofat-" + listMonth + ".csv", buildCsv(listMonth), "text/csv;charset=utf-8");
 }
 function wipeAll(){
-  if(confirm("هيمسح كل المعاملات والميزانيات نهائيًا. متأكد؟") &&
-     confirm("متأكد 100%؟ لو معندكش نسخة احتياطية البيانات مش هترجع.")){
+  if(__confirmT("هيمسح كل المعاملات والميزانيات نهائيًا. متأكد؟") &&
+     __confirmT("متأكد 100%؟ لو معندكش نسخة احتياطية البيانات مش هترجع.")){
     state = defaultState(); persist(); render();
   }
 }
@@ -1483,13 +1751,13 @@ function handlePastedReceipt(){
       r.items.forEach(function(it){ total += it.price; });
       summary.push((r.merchant || "إيصال") + " - " + r.items.length + " صنف - " + fmt(total) + " جنيه");
     });
-    if(!confirm("هيتسجل " + receipts.length + " إيصال:\n" + summary.join("\n") + "\n\nتمام؟")) return;
+    if(!__confirmT("هيتسجل " + receipts.length + " إيصال:\n" + summary.join("\n") + "\n\nتمام؟")) return;
     receipts.forEach(function(r){ addReceipt(r); });
     persist();
     homeMonth = (receipts[0].date || todayStr()).slice(0,7);
     setView("home");
   }catch(e){
-    alert("خطأ: " + e.message);
+    __alertT("خطأ: " + e.message);
   }
 }
 
@@ -1536,7 +1804,7 @@ function renderPrices(){
     if(it.change != null){
       var up = it.change > 0;
       ch = '<span style="color:' + (up ? "#c62828" : (it.change < 0 ? "#2e7d32" : "#666")) + '">'
-         + (up ? "▲ غلى " : (it.change < 0 ? "▼ نزل " : "ثابت "))
+         + (up ? "▲ غلى " : (it.change < 0 ? "▼ نزل " : "مستقر "))
          + (it.change !== 0 ? Math.abs(it.change) + "%" : "") + "</span>";
     }
     var minTxt = fmt(it.min.price);
@@ -1633,12 +1901,12 @@ function renderRhythm(){
     + '<p class="small">تحليل لحد يوم ' + r.elapsed + ' من الشهر (' + r.count + ' معاملة).</p>'
     + '<div class="cards">'
     + '<div class="card expense">مصروف الشهر لحد دلوقتي<div class="num">' + fmt(r.spent) + '</div><div class="sub">متوسط يومي ' + fmt(r.dailyAvg) + '</div></div>'
-    + '<div class="card net">توقع آخر الشهر<div class="num">' + fmt(r.forecast) + '</div><div class="sub">لو ماشي بنفس الإيقاع (' + r.dim + ' يوم)</div></div>'
+    + '<div class="card net">توقع آخر الشهر<div class="num">' + fmt(r.forecast) + '</div><div class="sub">لو ماشي بنفس الإيقاع (' + r.dim + ' ' + tw('يوم', 'days') + ')</div></div>'
     + '</div>';
   if(r.pace != null){
     var fast = r.pace > 110, slow = r.pace < 90;
     h += '<div class="' + (fast ? "err" : "ok") + '">إيقاعك أسرع من المعتاد بنسبة ' + r.pace + "%"
-      + " مقارنة بنفس الفترة من آخر " + r.prevMonths + " شهر"
+      + " مقارنة بنفس الفترة من آخر " + r.prevMonths + " " + tw("شهر", "month")
       + (fast ? " - انتبه، لو فضلت كده هتعدي المعتاد." : (slow ? " - أحسن من المعتاد، كمل." : " - ماشي في المعدل الطبيعي."))
       + "</div>";
     if(r.avgTotal != null && r.forecast > Math.round(r.avgTotal * 1.1)){
@@ -1686,16 +1954,29 @@ function setView(v){
 }
 
 function render(){
+  document.documentElement.lang = state.lang || "ar";
+  document.documentElement.dir = state.lang === "en" ? "ltr" : "rtl";
+  document.title = tw("مصروفاتي", "Masrofati");
   var app = document.getElementById("app");
-  if(view === "home") app.innerHTML = renderHome();
-  else if(view === "add") app.innerHTML = renderAdd();
-  else if(view === "list") app.innerHTML = renderList();
-  else if(view === "budgets") app.innerHTML = renderBudgets();
-  else if(view === "week") app.innerHTML = renderWeek();
-  else if(view === "prices") app.innerHTML = renderPrices();
-  else if(view === "rhythm") app.innerHTML = renderRhythm();
-  else if(view === "import") app.innerHTML = renderImport();
-  else if(view === "backup") app.innerHTML = renderBackup();
+  var h;
+  if(view === "home") h = renderHome();
+  else if(view === "add") h = renderAdd();
+  else if(view === "list") h = renderList();
+  else if(view === "budgets") h = renderBudgets();
+  else if(view === "week") h = renderWeek();
+  else if(view === "prices") h = renderPrices();
+  else if(view === "rhythm") h = renderRhythm();
+  else if(view === "import") h = renderImport();
+  else if(view === "backup") h = renderBackup();
+  app.innerHTML = TR(h);
+  document.querySelectorAll("nav button[data-view]").forEach(function(b){
+    var L = NAV_LABELS[b.dataset.view];
+    if(L) b.textContent = state.lang === "en" ? L[1] : L[0];
+  });
+  var lt = document.getElementById("langToggle");
+  if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
+  var vs = document.getElementById("verstamp");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 ح", "Version 2026-12-03 H");
   if(view === "add") fillCats();
 }
 
@@ -1712,7 +1993,7 @@ document.getElementById("stmtFile").addEventListener("change", function(ev){
     try{
       if(/\.(csv|txt)$/i.test(name)) handleStatementText(name, rd.result);
       else handleStatementBuffer(name, rd.result);
-    }catch(e){ alert("مش قادر أقرا الملف: " + e.message); }
+    }catch(e){ __alertT("مش قادر أقرا الملف: " + e.message); }
   };
   if(/\.(csv|txt)$/i.test(name)) rd.readAsText(f, "utf-8");
   else rd.readAsArrayBuffer(f);
@@ -1724,11 +2005,11 @@ document.getElementById("importFile").addEventListener("change", function(ev){
   reader.onload = function(){
     try{
       var s = importData(reader.result);
-      if(confirm("الاستيراد هيستبدل كل البيانات الحالية (" + s.transactions.length + " معاملة في النسخة). متأكد؟")){
+      if(__confirmT("الاستيراد هيستبدل كل البيانات الحالية (" + s.transactions.length + " معاملة في النسخة). متأكد؟")){
         state = s; persist(); setView("home");
-        alert("تم الاستيراد بنجاح.");
+        __alertT("تم الاستيراد بنجاح.");
       }
-    }catch(e){ alert("خطأ: " + e.message); }
+    }catch(e){ __alertT("خطأ: " + e.message); }
     ev.target.value = "";
   };
   reader.readAsText(f);
@@ -2540,6 +2821,34 @@ if(location.search.indexOf("selftest") >= 0){
       var r = rhythmReport("2026-12", "2026-12-05");
       eq(r.spent, 0);
       eq(r.count, 0);
+    });
+
+
+    /* ----- اللغة الإنجليزية ----- */
+    t("i18n default lang is ar", function(){ eq(defaultState().lang, "ar"); });
+    t("i18n TR identity in ar mode", function(){
+      reset();
+      eq(TR('<td>إجمالي الدخل</td>'), '<td>إجمالي الدخل</td>');
+    });
+    t("i18n TR translates text nodes, protects attributes", function(){
+      reset(); state.lang = "en";
+      eq(TR('<td>إجمالي الدخل</td>'), '<td>Total income</td>');
+      eq(TR('<option value="مواصلات">مواصلات</option>'), '<option value="مواصلات">Transport</option>');
+      eq(TR('3 معاملة'), '3 transactions');
+      reset();
+    });
+    t("i18n toggle flips", function(){
+      reset(); __toggleLang(); eq(state.lang, "en"); __toggleLang(); eq(state.lang, "ar");
+    });
+    t("i18n render en switches dir and content", function(){
+      reset(); state.lang = "en"; view = "home"; render();
+      eq(document.documentElement.dir, "ltr");
+      eq(document.getElementById("app").innerHTML.indexOf("Total income") >= 0, true);
+      eq(document.querySelector('nav button[data-view="home"]').textContent, "Home");
+      state.lang = "ar"; render();
+      eq(document.documentElement.dir, "rtl");
+      eq(document.getElementById("app").innerHTML.indexOf("إجمالي الدخل") >= 0, true);
+      reset(); render();
     });
 
     reset();
