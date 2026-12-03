@@ -66,7 +66,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-03 س</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-03 ش</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -116,7 +116,7 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
-  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
           openingBalances:{},openingSince:null};
 }
@@ -796,6 +796,104 @@ function renderBankBreakdown(){
     + '<p class="small">لو كتبت رصيدك الحالي في البنك، التطبيق هيطرح منه معاملات البنك من أول الشهر ويحسب رصيد البداية لوحده. الرصيد ده بيتضاف للمرحّل في كل شهر.</p></details>';
   return h;
 }
+/* ==================== المصاريف الشهرية الثابتة ==================== */
+
+/* بيسجل المصاريف المتكررة اللي جه يومها (مرة واحدة لكل شهر، من غير تكرار) */
+function postRecurring(){
+  var today = todayStr(), cur = today.slice(0,7);
+  var changed = false;
+  (state.recurring || []).forEach(function(r){
+    var m = r.startMonth, guard = 0;
+    while(m <= cur && guard++ < 240){
+      var d = Math.min(r.day, daysInMonth(m));
+      var due = (m < cur) || (parseInt(today.slice(8,10), 10) >= d);
+      if(due && m > (r.lastPosted || "0000-00")){
+        var t = addTransaction("expense", r.amount, r.category,
+          m + "-" + (d < 10 ? "0" : "") + d, r.name, "fixed");
+        if(r.bank) t.bank = r.bank;
+        r.lastPosted = m;
+        changed = true;
+      }
+      m = prevNext(m)[1];
+    }
+  });
+  if(changed) persist();
+}
+
+function saveRec(){
+  var id = document.getElementById("f_rec_id").value;
+  var name = document.getElementById("f_rec_name").value.trim();
+  var day = parseInt(document.getElementById("f_rec_day").value, 10);
+  var startMonth = document.getElementById("f_rec_start").value;
+  var amount;
+  try{ amount = parseAmount(document.getElementById("f_rec_amount").value); }
+  catch(e){ __alertT(e.message); throw e; }
+  if(!name){ __alertT(tw("اكتب اسم المصروف", "Enter the expense name")); return; }
+  if(!(day >= 1 && day <= 31)){ __alertT(tw("اليوم لازم يكون من 1 لـ 31", "Day must be between 1 and 31")); return; }
+  if(!validMonth(startMonth)){ __alertT(tw("شهر البداية غير صالح", "Invalid start month")); return; }
+  var cat = document.getElementById("f_rec_cat").value;
+  var bank = document.getElementById("f_rec_bank").value;
+  if(!state.recurring) state.recurring = [];
+  if(id){
+    var r = null;
+    state.recurring.forEach(function(x){ if(String(x.id) === id) r = x; });
+    if(r){ r.name = name; r.amount = amount; r.category = cat; r.bank = bank; r.day = day; r.startMonth = startMonth; }
+  } else {
+    state.recurring.push({id: state.nextId++, name: name, amount: amount, category: cat, bank: bank, day: day, startMonth: startMonth, lastPosted: null});
+  }
+  persist();
+  postRecurring();
+  render();
+}
+
+function editRec(id){
+  var r = null;
+  (state.recurring || []).forEach(function(x){ if(x.id === id) r = x; });
+  if(!r) return;
+  document.getElementById("f_rec_id").value = r.id;
+  document.getElementById("f_rec_name").value = r.name;
+  document.getElementById("f_rec_amount").value = r.amount / 100;
+  document.getElementById("f_rec_bank").value = r.bank || "";
+  document.getElementById("f_rec_cat").value = r.category;
+  document.getElementById("f_rec_day").value = r.day;
+  document.getElementById("f_rec_start").value = r.startMonth;
+}
+
+function delRec(id){
+  if(!__confirmT(tw("متأكد تمسح المصروف الشهري ده؟ (المعاملات اللي اتسجلت قبل كده مش هتتمسح)", "Delete this recurring expense? (Transactions already recorded will stay)"))) return;
+  state.recurring = (state.recurring || []).filter(function(x){ return x.id !== id; });
+  persist(); render();
+}
+
+function renderRecurringSection(){
+  var h = '<hr><h3>' + tw("مصاريف شهرية ثابتة (بتتسجل لوحدها)", "Recurring monthly expenses (auto-recorded)") + '</h3>';
+  var list = state.recurring || [];
+  if(list.length){
+    h += '<div class="tablewrap"><table><tr><th>' + tw("الاسم", "Name") + '</th><th>' + tw("المبلغ", "Amount") + '</th><th>' + tw("يوم", "Day") + '</th><th></th></tr>';
+    list.forEach(function(r){
+      h += '<tr><td>' + esc(r.name) + '</td><td>' + fmt(r.amount) + '</td><td>' + r.day + '</td>'
+        + '<td style="white-space:nowrap"><button type="button" onclick="editRec(' + r.id + ')">' + tw("تعديل", "Edit") + '</button> '
+        + '<button type="button" onclick="delRec(' + r.id + ')">' + tw("حذف", "Delete") + '</button></td></tr>';
+    });
+    h += '</table></div>';
+  } else {
+    h += '<p class="small">' + tw("لسه مفيش. ضيف أول مصروف شهري ثابت من الفورم تحت.", "None yet. Add your first recurring monthly expense with the form below.") + '</p>';
+  }
+  h += '<input type="hidden" id="f_rec_id" value="">'
+    + '<label>' + tw("الاسم:", "Name:") + '</label><input id="f_rec_name" placeholder="' + tw("مثال: رسوم كارت T", "e.g. Card T fee") + '">'
+    + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_rec_amount" dir="ltr" inputmode="decimal" placeholder="79">'
+    + '<label>' + tw("منين؟ (كاش ولا بنك)", "From where? (cash or bank)") + '</label><select id="f_rec_bank">'
+    + '<option value="">' + tw("نقدي (كاش)", "Cash") + '</option><option value="بنك A">بنك A</option>'
+    + '<option value="بنك C">بنك C</option><option value="كارت T">كارت T</option></select>'
+    + '<label>' + tw("الفئة:", "Category:") + '</label><select id="f_rec_cat">'
+    + state.categories.expense.map(function(c){ return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join("") + '</select>'
+    + '<label>' + tw("يوم الخصم من الشهر (1-31):", "Day of month (1-31):") + '</label><input id="f_rec_day" dir="ltr" inputmode="numeric" placeholder="1">'
+    + '<label>' + tw("أول شهر يتسجل فيه:", "First month to record:") + '</label><input id="f_rec_start" type="month" dir="ltr" value="' + prevNext(currentMonth())[1] + '">'
+    + '<p><button class="main" onclick="saveRec()">' + tw("حفظ", "Save") + '</button></p>'
+    + '<p class="small">' + tw("بيتسجل لوحده أول ما ييجي يومه كل شهر، ويتعد ضمن المصاريف الثابتة، ومش بيتكرر.", "It records itself when its day arrives each month, counts as a fixed expense, and never duplicates.") + '</p>';
+  return h;
+}
+
 function renderHome(){
   var rep = monthReport(homeMonth);
   var pn = prevNext(homeMonth);
@@ -913,6 +1011,7 @@ function renderAdd(){
       + '<p class="small">ابعت صورة الإيصال للمساعدة على تيليجرام وهو هيديك النص جاهز تلصقه هنا. أو اكتب بنفسك: سطر "المحل: اسم المحل" (اختياري)، "التاريخ: 3/12/2026" (اختياري)، "المصدر: نقدي أو بنك a أو بنك c" (اختياري)، وتحتهم كل صنف في سطر مع سعره، مثال: "جبنة رومي 85". تقدر تلصق أكتر من إيصال ورا بعض، وتقدر كمان تكتب مصروف سريع من غير إيصال في سطر واحد زي "كشري 35".</p>'
       + '<textarea id="pasteReceipt" rows="6" style="width:100%;font-size:14px" placeholder="المحل: KAZYON&#10;جبنة رومي 85&#10;أرز 62.50"></textarea>'
       + '<p><button class="main" onclick="handlePastedReceipt()">قراءة الإيصال</button></p>';
+    h += renderRecurringSection();
   }
   return h;
 }
@@ -2227,7 +2326,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 س", "Version 2026-12-03 G") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-03 ش", "Version 2026-12-03 J") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -2266,6 +2365,7 @@ document.getElementById("importFile").addEventListener("change", function(ev){
   reader.readAsText(f);
 });
 
+postRecurring();
 render();
 
 /* ==================== أوضاع الاختبار ==================== */
@@ -3258,6 +3358,70 @@ if(location.search.indexOf("selftest") >= 0){
       eq(vs.textContent.indexOf("2026-12-03") >= 0, true);
       eq(vs.textContent.indexOf("دوس للتحديث") >= 0, true);
       reset(); render();
+    });
+
+    /* ----- المصاريف الشهرية الثابتة ----- */
+    t("recurring posts due months once, respects start month", function(){
+      reset();
+      state.recurring = [{id: 1, name: "رسوم كارت T", amount: 7900, category: "الالتزامات", bank: "كارت T", day: 5, startMonth: "2026-10", lastPosted: null}];
+      postRecurring();
+      var posts = state.transactions.filter(function(t){ return t.note === "رسوم كارت T"; });
+      /* النهارده 2026-12-03: أكتوبر ونوفمبر بس اللي مستحقين، ديسمبر لسه يومه ماجاش */
+      eq(posts.length, 2);
+      eq(posts[0].date, "2026-10-05");
+      eq(posts[1].date, "2026-11-05");
+      eq(posts[0].nature, "fixed");
+      eq(posts[0].bank, "كارت T");
+      eq(state.recurring[0].lastPosted, "2026-11");
+      postRecurring();
+      eq(state.transactions.filter(function(t){ return t.note === "رسوم كارت T"; }).length, 2);
+      reset();
+    });
+    t("recurring does not post before start month (December fee case)", function(){
+      reset();
+      state.recurring = [{id: 1, name: "رسوم كارت T", amount: 7900, category: "الالتزامات", bank: "كارت T", day: 1, startMonth: "2027-01", lastPosted: null}];
+      postRecurring();
+      eq(state.transactions.length, 0);
+      reset();
+    });
+    t("recurring clamps day to short months", function(){
+      reset();
+      state.recurring = [{id: 1, name: "اشتراك", amount: 10000, category: "الالتزامات", bank: "", day: 31, startMonth: "2026-11", lastPosted: null}];
+      postRecurring();
+      eq(state.transactions[0].date, "2026-11-30");
+      reset();
+    });
+    t("recurring add/edit/delete via UI", function(){
+      reset(); view = "add"; render();
+      document.getElementById("f_rec_name").value = "رسوم كارت T";
+      document.getElementById("f_rec_amount").value = "79";
+      document.getElementById("f_rec_bank").value = "كارت T";
+      document.getElementById("f_rec_cat").value = "الالتزامات";
+      document.getElementById("f_rec_day").value = "1";
+      document.getElementById("f_rec_start").value = "2027-01";
+      saveRec();
+      eq(state.recurring.length, 1);
+      eq(state.recurring[0].amount, 7900);
+      eq(state.recurring[0].startMonth, "2027-01");
+      eq(state.transactions.length, 0);
+      editRec(state.recurring[0].id);
+      eq(document.getElementById("f_rec_name").value, "رسوم كارت T");
+      document.getElementById("f_rec_amount").value = "89";
+      saveRec();
+      eq(state.recurring[0].amount, 8900);
+      eq(state.recurring.length, 1);
+      var oldC = window.confirm; window.confirm = function(){ return true; };
+      delRec(state.recurring[0].id);
+      window.confirm = oldC;
+      eq(state.recurring.length, 0);
+      reset(); render();
+    });
+    t("recurring section bilingual", function(){
+      reset(); view = "add"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("مصاريف شهرية ثابتة") >= 0, true);
+      state.lang = "en"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("Recurring monthly expenses") >= 0, true);
+      state.lang = "ar"; reset(); render();
     });
 
     reset();
