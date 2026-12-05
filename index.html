@@ -66,7 +66,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-03 ش</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-05 ص</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -111,6 +111,7 @@ var KEY = "masrofat_v1";
 var DEFAULT_EXPENSE = ["أكل ومشروبات","مواصلات","سكن","فواتير","صحة","تسوق","ترفيه","تعليم","التزامات","ادخار","أخرى"];
 var DEFAULT_INCOME = ["راتب","دخل إضافي","هدية","أخرى"];
 var TYPE_LABELS = {income:"دخل", expense:"مصروف"};
+function typeLabel(t){ return t && t.type === "transfer" ? tw("تحويل", "Transfer") : TYPE_LABELS[t.type]; }
 var NATURE_LABELS = {fixed:"ثابت", variable:"متغير"};
 var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"ادخار"};
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","أخرى":"wants","ادخار":"savings"};
@@ -559,7 +560,7 @@ function monthReport(month){
     if(t.type === "income"){
       income += t.amount;
       if(t.nature === "fixed") incomeFixed += t.amount; else incomeVar += t.amount;
-    } else {
+    } else if(t.type === "expense") {
       expense += t.amount;
       byCat[t.category] = (byCat[t.category]||0) + t.amount;
       if(t.nature === "fixed") expenseFixed += t.amount; else expenseVar += t.amount;
@@ -595,6 +596,7 @@ function openingBalance(month){
     var t = state.transactions[i];
     var tm = t.date.slice(0,7);
     if(since && tm < since) continue;
+    if(t.type === "transfer") continue;
     if(tm < month) bal += (t.type === "income" ? t.amount : -t.amount);
   }
   return bal;
@@ -713,7 +715,7 @@ function weekReport(todayIso){
     var tr = state.transactions[i];
     if(tr.date >= startCur && tr.date <= todayIso){
       cur.count++;
-      if(tr.type === "expense") cur.expense += tr.amount; else cur.income += tr.amount;
+      if(tr.type === "expense") cur.expense += tr.amount; else if(tr.type === "income") cur.income += tr.amount;
       cur.items.push(tr);
     } else if(tr.date >= startPrev && tr.date < startCur){
       prev.count++;
@@ -744,7 +746,7 @@ function buildCsv(month){
   var rows = listTransactions(month).slice().reverse();
   var lines = [["الرقم","التاريخ","النوع","الفئة","المبلغ","ملاحظة"].join(",")];
   rows.forEach(function(t){
-    lines.push([t.id, t.date, TYPE_LABELS[t.type], csvField(t.category), fmt(t.amount), csvField(t.note)].join(","));
+    lines.push([t.id, t.date, (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), csvField(t.note)].join(","));
   });
   return "﻿" + lines.join("\r\n");
 }
@@ -865,6 +867,44 @@ function delRec(id){
   persist(); render();
 }
 
+/* تحويل بين الحسابات: بينقص المصدر ويزود الوجهة، ومش بيتحسب مصروف ولا دخل في أي حتة */
+function acctOptions(sel){
+  return [["بنك C","بنك C"],["بنك A","بنك A"],["كارت T","كارت T"],["نقدي",tw("نقدي (كاش)","Cash")]].map(function(o){
+    return '<option value="' + o[0] + '"' + (o[0] === sel ? " selected" : "") + '>' + o[1] + '</option>';
+  }).join("");
+}
+
+function renderTransferSection(){
+  return '<hr><h3>' + tw("تحويل بين الحسابات", "Transfer between accounts") + '</h3>'
+    + '<p class="small">' + tw("سحب كاش من بنك أو إيداع كاش في بنك: بينقص من حساب ويزود التاني بالظبط، ومش بيتحسب مصروف ولا دخل في أي تقرير أو ميزانية.", "Cash withdrawal from a bank or cash deposit into one: it reduces one account and adds the exact same amount to the other, and never counts as expense or income in any report or budget.") + '</p>'
+    + '<label>' + tw("من:", "From:") + '</label><select id="f_tr_from">' + acctOptions("بنك C") + '</select>'
+    + '<label>' + tw("إلى:", "To:") + '</label><select id="f_tr_to">' + acctOptions("نقدي") + '</select>'
+    + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_tr_amount" dir="ltr" inputmode="decimal" placeholder="500">'
+    + '<label>' + tw("التاريخ:", "Date:") + '</label><input id="f_tr_date" type="date" dir="ltr" value="' + todayStr() + '">'
+    + '<label>' + tw("ملاحظة (اختياري):", "Note (optional):") + '</label><input id="f_tr_note" placeholder="' + tw("مثال: سحب كاش من ATM", "e.g. ATM cash withdrawal") + '">'
+    + '<p><button class="main" onclick="saveTransfer()">' + tw("حفظ التحويل", "Save transfer") + '</button></p>';
+}
+
+function saveTransfer(){
+  var fromAcct = document.getElementById("f_tr_from").value;
+  var toAcct = document.getElementById("f_tr_to").value;
+  if(fromAcct === toAcct){
+    __alertT(tw("المصدر والوجهة نفس الحساب - اختار حسابين مختلفين", "Source and destination are the same account - pick two different accounts"));
+    return;
+  }
+  var amount;
+  try{ amount = parseAmount(document.getElementById("f_tr_amount").value); }
+  catch(e){ __alertT(e.message); throw e; }
+  var date = document.getElementById("f_tr_date").value || todayStr();
+  if(!validDate(date)){ __alertT(tw("التاريخ غير صالح", "Invalid date")); return; }
+  var note = document.getElementById("f_tr_note").value.trim();
+  var t = {id: state.nextId++, type: "transfer", amount: amount, category: "تحويل",
+           date: date, note: note, nature: "fixed", toBank: toAcct};
+  if(fromAcct !== "نقدي") t.bank = fromAcct;
+  state.transactions.push(t);
+  persist(); render();
+}
+
 function renderRecurringSection(){
   var h = '<hr><h3>' + tw("مصاريف شهرية ثابتة (بتتسجل لوحدها)", "Recurring monthly expenses (auto-recorded)") + '</h3>';
   var list = state.recurring || [];
@@ -956,7 +996,7 @@ function renderHome(){
     h += '<h3>آخر المعاملات (' + rep.count + ' هذا الشهر)</h3><div class="tablewrap"><table>'
       + '<tr><th>التاريخ</th><th>النوع</th><th>الفئة</th><th>المبلغ</th><th>ملاحظة</th></tr>';
     rows.forEach(function(t){
-      h += '<tr><td>' + esc(t.date) + '</td><td>' + TYPE_LABELS[t.type] + '</td>'
+      h += '<tr><td>' + esc(t.date) + '</td><td>' + typeLabel(t) + '</td>'
         + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td>'
         + '<td>' + esc(t.note) + '</td></tr>';
     });
@@ -999,6 +1039,7 @@ function renderAdd(){
     + (t ? ' &nbsp; <button type="button" class="link" onclick="cancelEdit()">إلغاء</button>' : '')
     + '</form>';
   if(!t){
+    h += renderTransferSection();
     h += '<hr><h3>أو استورد كشف حساب بنكي</h3>'
       + '<p class="small">اختار ملف الكشف (Excel أو CSV) من البنك — هيقرأ المعاملات ويقسمها دخل ومصروف لوحده، وتراجعها قبل ما تتسجل. '
       + 'PDF مش مدعوم: لو الكشف PDF، حمّله Excel أو CSV من موقع البنك أو التطبيق.</p>'
@@ -1070,12 +1111,18 @@ function renderList(){
     h += '<div class="tablewrap"><table><tr><th>التاريخ</th><th>النوع</th><th>الفئة</th>'
       + '<th>المبلغ</th><th>ملاحظة</th><th></th></tr>';
     rows.forEach(function(t){
-      h += '<tr><td>' + esc(t.date) + '</td><td>' + TYPE_LABELS[t.type]
-        + ' <span class="small">(' + (NATURE_LABELS[t.nature] || 'متغير') + ')</span>'
-        + (t.bank ? ' <span class="small">[' + esc(t.bank) + ']</span>' : '') + '</td>'
+      var typeCell;
+      if(t.type === "transfer"){
+        typeCell = typeLabel(t) + ' <span class="small">[' + esc(t.bank || "نقدي") + ' ' + tw("إلى", "to") + ' ' + esc(t.toBank || "") + ']</span>';
+      } else {
+        typeCell = TYPE_LABELS[t.type]
+          + ' <span class="small">(' + (NATURE_LABELS[t.nature] || 'متغير') + ')</span>'
+          + (t.bank ? ' <span class="small">[' + esc(t.bank) + ']</span>' : '');
+      }
+      h += '<tr><td>' + esc(t.date) + '</td><td>' + typeCell + '</td>'
         + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td>'
         + '<td>' + esc(t.note) + (t.items && t.items.length ? '<div class="small">' + t.items.map(function(ii){ return esc(ii.name) + ' ' + fmt(ii.price); }).join('، ') + '</div>' : '') + '</td>'
-        + '<td><button class="link" onclick="startEdit(' + t.id + ')">تعديل</button> | '
+        + '<td>' + (t.type === "transfer" ? '' : '<button class="link" onclick="startEdit(' + t.id + ')">تعديل</button> | ')
         + '<button class="link danger" onclick="askDelete(' + t.id + ')">حذف</button></td></tr>';
     });
     h += '</table></div>';
@@ -1090,7 +1137,7 @@ function startEdit(id){ editingId = id; setView("add"); }
 function askDelete(id){
   var t = getTransaction(id);
   if(!t) return;
-  if(__confirmT("حذف المعاملة: " + TYPE_LABELS[t.type] + " " + fmt(t.amount) + " - " + t.category + "؟")){
+  if(__confirmT("حذف المعاملة: " + typeLabel(t) + " " + fmt(t.amount) + " - " + t.category + "؟")){
     deleteTransaction(id); persist(); render();
   }
 }
@@ -1158,7 +1205,7 @@ function renderWeek(){
   if(w.cur.items.length){
     h += '<div class="tablewrap"><table><tr><th>التاريخ</th><th>النوع</th><th>الفئة</th><th>المبلغ</th><th>ملاحظة</th></tr>';
     w.cur.items.forEach(function(t){
-      h += '<tr><td>' + esc(t.date) + '</td><td>' + TYPE_LABELS[t.type] + '</td>'
+      h += '<tr><td>' + esc(t.date) + '</td><td>' + typeLabel(t) + '</td>'
         + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td>'
         + '<td>' + esc(t.note) + '</td></tr>';
     });
@@ -2326,7 +2373,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-03 ش", "Version 2026-12-03 J") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-05 ص", "Version 2026-12-05 K") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -2535,7 +2582,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(openingBalance("2027-01"), 200000);
     });
     t("version stamp + opening editor always visible", function(){
-      eq(document.getElementById("verstamp").textContent.indexOf("2026-12-03") >= 0, true);
+      eq(document.getElementById("verstamp").textContent.indexOf("2026-12-05") >= 0, true);
       reset();
       homeMonth = "2026-12";
       var h = renderBankBreakdown();
@@ -3355,7 +3402,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(typeof __checkUpdate, "function");
       reset(); view = "home"; render();
       var vs = document.getElementById("verstamp");
-      eq(vs.textContent.indexOf("2026-12-03") >= 0, true);
+      eq(vs.textContent.indexOf("2026-12-05") >= 0, true);
       eq(vs.textContent.indexOf("دوس للتحديث") >= 0, true);
       reset(); render();
     });
@@ -3366,15 +3413,16 @@ if(location.search.indexOf("selftest") >= 0){
       state.recurring = [{id: 1, name: "رسوم كارت T", amount: 7900, category: "الالتزامات", bank: "كارت T", day: 5, startMonth: "2026-10", lastPosted: null}];
       postRecurring();
       var posts = state.transactions.filter(function(t){ return t.note === "رسوم كارت T"; });
-      /* النهارده 2026-12-03: أكتوبر ونوفمبر بس اللي مستحقين، ديسمبر لسه يومه ماجاش */
-      eq(posts.length, 2);
+      /* أكتوبر ونوفمبر مستحقين دايمًا؛ ديسمبر بيستحق يوم 5 */
+      var decDue = parseInt(todayStr().slice(8,10), 10) >= 5;
+      eq(posts.length, decDue ? 3 : 2);
       eq(posts[0].date, "2026-10-05");
       eq(posts[1].date, "2026-11-05");
       eq(posts[0].nature, "fixed");
       eq(posts[0].bank, "كارت T");
-      eq(state.recurring[0].lastPosted, "2026-11");
+      eq(state.recurring[0].lastPosted, decDue ? "2026-12" : "2026-11");
       postRecurring();
-      eq(state.transactions.filter(function(t){ return t.note === "رسوم كارت T"; }).length, 2);
+      eq(state.transactions.filter(function(t){ return t.note === "رسوم كارت T"; }).length, decDue ? 3 : 2);
       reset();
     });
     t("recurring does not post before start month (December fee case)", function(){
@@ -3421,6 +3469,107 @@ if(location.search.indexOf("selftest") >= 0){
       eq(document.getElementById("app").innerHTML.indexOf("مصاريف شهرية ثابتة") >= 0, true);
       state.lang = "en"; render();
       eq(document.getElementById("app").innerHTML.indexOf("Recurring monthly expenses") >= 0, true);
+      state.lang = "ar"; reset(); render();
+    });
+
+    /* ----- التحويل بين الحسابات ----- */
+    t("transfer moves balances both ways, totals and reports untouched", function(){
+      reset();
+      addTransaction("income", 100000, "راتب", "2026-12-01", "مرتب", "fixed");
+      var e1 = addTransaction("expense", 30000, "أكل ومشروبات", "2026-12-02", "أكل", "variable");
+      e1.bank = "بنك C";
+      var before = monthReport("2026-12");
+      var balBefore = bankBalances();
+      state.transactions.push({id: state.nextId++, type:"transfer", amount:50000, category:"تحويل",
+        date:"2026-12-03", note:"سحب", nature:"fixed", bank:"بنك C", toBank:"نقدي"});
+      var after = monthReport("2026-12");
+      eq(after.income, before.income);
+      eq(after.expense, before.expense);
+      eq(after.incomeFixed, before.incomeFixed);
+      eq(after.expenseVar, before.expenseVar);
+      var balAfter = bankBalances();
+      eq(balAfter["بنك C"] || 0, (balBefore["بنك C"] || 0) - 50000);
+      eq(balAfter["نقدي"] || 0, (balBefore["نقدي"] || 0) + 50000);
+      eq(savingsMonth("2026-12"), 0);
+      eq(groupReport("2026-12").sums.needs, 30000);
+      var wr = weekReport("2026-12-05");
+      eq(wr.cur.income, 100000);
+      eq(wr.cur.expense, 30000);
+      var rr = rhythmReport("2026-12", "2026-12-05");
+      eq(rr.spent, 30000);
+      var lf = leftoverForecast("2026-12");
+      eq(lf.fixed, 0); eq(lf.variable, 30000);
+      /* عكس الاتجاه: إيداع كاش في البنك */
+      state.transactions.push({id: state.nextId++, type:"transfer", amount:20000, category:"تحويل",
+        date:"2026-12-04", note:"إيداع", nature:"fixed", toBank:"بنك A"});
+      var bal2 = bankBalances();
+      eq(bal2["نقدي"] || 0, (balAfter["نقدي"] || 0) - 20000);
+      eq(bal2["بنك A"] || 0, (balAfter["بنك A"] || 0) + 20000);
+      var after2 = monthReport("2026-12");
+      eq(after2.income, before.income);
+      eq(after2.expense, before.expense);
+      /* المرحّل ميتأثرش */
+      state.openingSince = "2026-12";
+      state.openingBalances = {"بنك C": 100000};
+      var ob1 = openingBalance("2027-01");
+      eq(ob1, 100000 + 100000 - 30000);
+      reset();
+    });
+    t("transfer via UI: save both directions, same account rejected", function(){
+      reset(); view = "add"; render();
+      var oldA = window.alert; window.alert = function(){};
+      document.getElementById("f_tr_from").value = "بنك C";
+      document.getElementById("f_tr_to").value = "بنك C";
+      document.getElementById("f_tr_amount").value = "100";
+      saveTransfer();
+      eq(state.transactions.length, 0);
+      document.getElementById("f_tr_from").value = "بنك C";
+      document.getElementById("f_tr_to").value = "نقدي";
+      document.getElementById("f_tr_amount").value = "250";
+      document.getElementById("f_tr_date").value = "2026-12-04";
+      document.getElementById("f_tr_note").value = "سحب ATM";
+      saveTransfer();
+      eq(state.transactions.length, 1);
+      eq(state.transactions[0].type, "transfer");
+      eq(state.transactions[0].bank, "بنك C");
+      eq(state.transactions[0].toBank, "نقدي");
+      eq(state.transactions[0].amount, 25000);
+      document.getElementById("f_tr_from").value = "نقدي";
+      document.getElementById("f_tr_to").value = "بنك A";
+      document.getElementById("f_tr_amount").value = "100";
+      document.getElementById("f_tr_date").value = "2026-12-04";
+      saveTransfer();
+      eq(state.transactions.length, 2);
+      eq(state.transactions[1].bank, undefined);
+      eq(state.transactions[1].toBank, "بنك A");
+      var bal = bankBalances();
+      eq(bal["بنك C"] || 0, -25000);
+      eq(bal["نقدي"] || 0, 15000);
+      eq(bal["بنك A"] || 0, 10000);
+      window.alert = oldA;
+      reset(); render();
+    });
+    t("transfer shows in list as تحويل without edit, csv keeps its own label", function(){
+      reset();
+      state.transactions.push({id: state.nextId++, type:"transfer", amount:50000, category:"تحويل",
+        date:"2026-12-03", note:"", nature:"fixed", bank:"بنك C", toBank:"نقدي"});
+      view = "list"; render();
+      var html = document.getElementById("app").innerHTML;
+      eq(html.indexOf("تحويل") >= 0, true);
+      eq(html.indexOf("startEdit") >= 0, false);
+      var csv = buildCsv("2026-12");
+      eq(csv.indexOf("تحويل") >= 0, true);
+      eq(csv.indexOf("مصروف") >= 0, false);
+      state.lang = "en"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("Transfer") >= 0, true);
+      state.lang = "ar";
+      reset(); render();
+    });
+    t("transfer section bilingual", function(){
+      reset(); view = "add"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("تحويل بين الحسابات") >= 0, true);
+      state.lang = "en"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("Transfer between accounts") >= 0, true);
       state.lang = "ar"; reset(); render();
     });
 
