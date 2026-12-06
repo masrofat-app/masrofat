@@ -61,12 +61,13 @@ button.danger { color:#c62828; }
   <button data-view="week">الأسبوع</button>
   <button data-view="prices">الأسعار</button>
   <button data-view="savings">الادخار</button>
+  <button data-view="debts">الديون</button>
   <button data-view="rhythm">الإيقاع</button>
   <button data-view="backup">نسخ احتياطي</button>
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ك</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ل</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -117,7 +118,7 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
-  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], debts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
           openingBalances:{},openingSince:null};
 }
@@ -151,6 +152,7 @@ function migrate(){
   }
   if(!state.groups["دخان"]){ state.groups["دخان"] = "wants"; changed = true; }
   if(!Array.isArray(state.accounts)){ state.accounts = []; changed = true; }
+  if(!Array.isArray(state.debts)){ state.debts = []; changed = true; }
   if(changed) persist();
 }
 migrate();
@@ -446,7 +448,7 @@ function __toggleLang(){ state.lang = state.lang === "en" ? "ar" : "en"; persist
 var NAV_LABELS = {
   home: ["الرئيسية", "Home"], add: ["إضافة معاملة", "Add"], list: ["المعاملات", "Transactions"],
   budgets: ["الميزانيات", "Budgets"], week: ["الأسبوع", "Week"], prices: ["الأسعار", "Prices"],
-  savings: ["الادخار", "Savings"],
+  savings: ["الادخار", "Savings"], debts: ["الديون", "Debts"],
   rhythm: ["الإيقاع", "Rhythm"], backup: ["نسخ احتياطي", "Backup"]
 };
 
@@ -2213,6 +2215,127 @@ function rhythmReport(month, todayIso){
           growth: growth, weekdays: wdList, small: small};
 }
 
+/* ==================== الديون والسلف ==================== */
+/* عليك (card/inst): الباقي = المبلغ المتبقي وقت التسجيل - مجموع الدفعات المسجلة كمصروف (t.debtId).
+   ليك (lent): الباقي = المبلغ - الاستردادات المسجلة. السلف مجرد متابعة ومبتأثرش على الأرصدة والتقارير. */
+function debtsOf(kind){ return (state.debts || []).filter(function(d){ return kind === "lent" ? d.type === "lent" : d.type !== "lent"; }); }
+function debtPaidSum(d, month){
+  var sum = 0;
+  if(d.type === "lent"){
+    (d.repayments || []).forEach(function(r){ if(!month || r.date.slice(0,7) === month) sum += r.amount; });
+  } else {
+    state.transactions.forEach(function(t){ if(t.debtId === d.id && (!month || t.date.slice(0,7) === month)) sum += t.amount; });
+  }
+  return sum;
+}
+function debtRemaining(d){ return Math.max(0, d.total - debtPaidSum(d)); }
+function debtTypeLabel(ty){ return ty === "card" ? tw("كارت كريدت","Credit card") : (ty === "inst" ? tw("تقسيط","Installment") : tw("سلفة","Loan to someone")); }
+
+function saveDebt(){
+  var ty = document.getElementById("f_debt_type").value;
+  var name = document.getElementById("f_debt_name").value.trim();
+  if(!name){ __alertT(tw("اكتب الاسم", "Enter a name")); return; }
+  var total, monthly = 0;
+  try{
+    total = parseAmount(document.getElementById("f_debt_total").value);
+    if(ty !== "lent"){
+      var mv = document.getElementById("f_debt_monthly").value.trim();
+      monthly = mv ? parseAmount(mv) : 0;
+    }
+  }catch(e){ __alertT(e.message); throw e; }
+  if(["card","inst","lent"].indexOf(ty) < 0) ty = "card";
+  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, repayments: []});
+  persist(); render();
+}
+function payDebt(id){
+  var d = (state.debts || []).filter(function(x){ return x.id === id; })[0];
+  if(!d || d.type === "lent") return;
+  var amount;
+  try{ amount = parseAmount(document.getElementById("pay_" + id).value); }
+  catch(e){ __alertT(e.message); throw e; }
+  if(amount > debtRemaining(d)){ __alertT(tw("المبلغ أكبر من المتبقي على الالتزام ده", "The amount is more than what remains on this item")); return; }
+  var acct = document.getElementById("payacct_" + id).value;
+  var t = addTransaction("expense", amount, "التزامات", todayStr(), d.name, "fixed");
+  if(acct && acct !== "نقدي") t.bank = acct;
+  t.debtId = d.id;
+  persist(); render();
+}
+function receiveLent(id){
+  var d = (state.debts || []).filter(function(x){ return x.id === id; })[0];
+  if(!d || d.type !== "lent") return;
+  var amount;
+  try{ amount = parseAmount(document.getElementById("pay_" + id).value); }
+  catch(e){ __alertT(e.message); throw e; }
+  if(amount > debtRemaining(d)){ __alertT(tw("المبلغ أكبر من المتبقي ليك عند الشخص ده", "The amount is more than what this person still owes you")); return; }
+  d.repayments = d.repayments || [];
+  d.repayments.push({date: todayStr(), amount: amount});
+  persist(); render();
+}
+function delDebt(id){
+  if(!__confirmT(tw("متأكد تمسح ده؟ (الدفعات اللي اتسجلت كمصروف قبل كده مش هتتمسح)", "Delete this? (Payments already recorded as expenses will stay)"))) return;
+  state.debts = (state.debts || []).filter(function(x){ return x.id !== id; });
+  persist(); render();
+}
+function onDebtTypeChange(){
+  var el = document.getElementById("f_debt_type");
+  var m = document.getElementById("f_debt_monthly_wrap");
+  if(el && m) m.style.display = el.value === "lent" ? "none" : "";
+}
+
+function renderDebts(){
+  var month = currentMonth();
+  var owe = debtsOf("owe"), lent = debtsOf("lent");
+  var oweTotal = 0, dueMonth = 0, paidMonth = 0, lentTotal = 0;
+  owe.forEach(function(d){
+    var rem = debtRemaining(d);
+    oweTotal += rem;
+    if(rem > 0) dueMonth += Math.min(d.monthly || 0, rem);
+    paidMonth += debtPaidSum(d, month);
+  });
+  lent.forEach(function(d){ lentTotal += debtRemaining(d); });
+  var h = '<h1>' + tw("الديون والسلف", "Debts and loans") + '</h1>';
+  h += '<div class="cards">'
+    + '<div class="card expense">' + tw("عليك (المتبقي)", "You owe (remaining)") + '<div class="num">' + fmt(oweTotal) + '</div>'
+    + '<div class="sub">' + tw("قسط الشهر ده: مدفوع ", "This month's payments: paid ") + fmt(paidMonth) + tw(" من ", " of ") + fmt(dueMonth) + '</div></div>'
+    + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div></div>';
+  var rep = monthReport(month);
+  var bud = (state.budgets[month] || {})["التزامات"];
+  var spentObl = 0;
+  rep.categories.forEach(function(c){ if(c.name === "التزامات") spentObl = c.spent; });
+  h += '<p class="small">' + tw("الخصم من الميزانية بيحصل مرة واحدة بس: وقت ما تدوس «دفعت» هنا. الدفعة بتتسجل مصروف بفئة التزامات (هو اللي بيتخصم من الميزانية) وبينقص بيها المتبقي، من غير ما تتخصم تاني. متسجلش نفس القسط مرة تانية كمصروف عادي ولا كمصروف شهري ثابت.", "The budget deduction happens once only: when you tap Paid here. The payment is saved as an expense in the obligations category (that is what comes out of the budget) and also lowers the remaining amount, without being deducted again. Do not record the same installment again as a normal expense or a recurring expense.")
+    + (bud != null ? ' ' + tw("ميزانية الالتزامات: ", "Obligations budget: ") + fmt(bud) + tw("، اتصرف ", ", spent ") + fmt(spentObl) + tw("، الباقي ", ", left ") + fmt(bud - spentObl) : '') + '</p>';
+  function row(d){
+    var rem = debtRemaining(d), isLent = d.type === "lent";
+    var c = '<div class="card" style="background:#eef2f7;color:#1a1a2e;margin-bottom:10px"><div style="font-weight:700">' + esc(d.name) + ' <span class="small">(' + debtTypeLabel(d.type) + ')</span></div>'
+      + '<div>' + tw("المتبقي: ", "Remaining: ") + '<b>' + fmt(rem) + '</b> ' + tw("من ", "of ") + fmt(d.total)
+      + (!isLent && d.monthly ? ' · ' + tw("القسط الشهري ", "monthly ") + fmt(d.monthly) : '') + '</div>';
+    if(rem > 0){
+      c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="pay_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (!isLent && d.monthly ? Math.min(d.monthly, rem) / 100 : '') + '" placeholder="0.00" style="flex:1;min-width:90px">';
+      if(!isLent) c += '<select id="payacct_' + d.id + '" style="width:auto">' + acctOptions("نقدي") + '</select>';
+      c += '<button type="button" onclick="' + (isLent ? 'receiveLent' : 'payDebt') + '(' + d.id + ')">' + (isLent ? tw("استلمت", "Received") : tw("دفعت", "Paid")) + '</button></div>';
+    } else {
+      c += '<div class="small">' + tw("خلص ✓", "Done ✓") + '</div>';
+    }
+    c += '<div style="margin-top:6px"><button type="button" class="link danger" onclick="delDebt(' + d.id + ')">' + tw("حذف", "Delete") + '</button></div></div>';
+    return c;
+  }
+  h += '<h3>' + tw("اللي عليك", "What you owe") + '</h3>';
+  h += owe.length ? owe.map(row).join('') : '<p class="small">' + tw("لسه مفيش. ضيف كارت كريدت أو قسط من الفورم تحت.", "None yet. Add a credit card or installment from the form below.") + '</p>';
+  h += '<h3>' + tw("اللي ليك (سلف)", "Owed to you (loans)") + '</h3>';
+  h += lent.length ? lent.map(row).join('') : '<p class="small">' + tw("لسه مفيش سلف.", "No loans yet.") + '</p>';
+  h += '<hr><h3>' + tw("إضافة", "Add") + '</h3>'
+    + '<label>' + tw("النوع:", "Type:") + '</label><select id="f_debt_type" onchange="onDebtTypeChange()">'
+    + '<option value="card">' + tw("كارت كريدت (عليا)", "Credit card (I owe)") + '</option>'
+    + '<option value="inst">' + tw("تقسيط (عليا)", "Installment (I owe)") + '</option>'
+    + '<option value="lent">' + tw("سلفة (ليا عند حد)", "Loan (someone owes me)") + '</option></select>'
+    + '<label>' + tw("الاسم (مثال: كارت كريدت، تلاجة، أحمد):", "Name (e.g. credit card, fridge, Ahmed):") + '</label><input id="f_debt_name">'
+    + '<label>' + tw("المبلغ المتبقي دلوقتي:", "Amount remaining now:") + '</label><input id="f_debt_total" dir="ltr" inputmode="decimal" placeholder="5000">'
+    + '<div id="f_debt_monthly_wrap"><label>' + tw("المبلغ الشهري (اختياري):", "Monthly amount (optional):") + '</label><input id="f_debt_monthly" dir="ltr" inputmode="decimal" placeholder="500"></div>'
+    + '<p><button class="main" onclick="saveDebt()">' + tw("حفظ", "Save") + '</button></p>'
+    + '<p class="small">' + tw("السلف للمتابعة بس: تسجيل استرداد مبلغ مش بيغير أرصدة حساباتك ولا تقاريرك.", "Loans are for tracking only: recording a repayment does not change your account balances or reports.") + '</p>';
+  return h;
+}
+
 /* ==================== الادخار والأهداف ==================== */
 
 /* ادخار شهر: المصروفات اللي فئتها في مجموعة "ادخار" (زي الفئة الجاهزة ادخار) */
@@ -2483,6 +2606,7 @@ function render(){
   else if(view === "week") h = renderWeek();
   else if(view === "prices") h = renderPrices();
   else if(view === "savings") h = renderSavings();
+  else if(view === "debts") h = renderDebts();
   else if(view === "rhythm") h = renderRhythm();
   else if(view === "import") h = renderImport();
   else if(view === "backup") h = renderBackup();
@@ -2494,7 +2618,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ك", "Version 2026-12-06 O") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ل", "Version 2026-12-06 P") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -3797,6 +3921,62 @@ if(location.search.indexOf("selftest") >= 0){
       state.lang = "en"; render();
       eq(document.getElementById("app").innerHTML.indexOf("My accounts") >= 0, true);
       state.lang = "ar"; reset(); render();
+    });
+
+    t("debts: owe payments cut remaining + budget, lent tracking, delete", function(){
+      reset(); view = "debts"; render();
+      var oa = window.alert; window.alert = function(){};
+      var oc = window.confirm; window.confirm = function(){ return true; };
+      document.getElementById("f_debt_type").value = "inst";
+      document.getElementById("f_debt_name").value = "تلاجة";
+      document.getElementById("f_debt_total").value = "6000";
+      document.getElementById("f_debt_monthly").value = "500";
+      saveDebt();
+      eq(state.debts.length, 1);
+      var d = state.debts[0];
+      eq(debtRemaining(d), 600000);
+      document.getElementById("f_debt_type").value = "lent";
+      document.getElementById("f_debt_name").value = "أحمد";
+      document.getElementById("f_debt_total").value = "1000";
+      saveDebt();
+      var l = state.debts[1];
+      eq(debtsOf("owe").length, 1); eq(debtsOf("lent").length, 1);
+      /* دفع القسط: مصروف بفئة التزامات من بنك C */
+      setBudget("التزامات", todayStr().slice(0,7), 100000);
+      view = "debts"; render();
+      document.getElementById("pay_" + d.id).value = "500";
+      document.getElementById("payacct_" + d.id).value = "بنك C";
+      payDebt(d.id);
+      eq(debtRemaining(d), 550000);
+      var rep = monthReport(todayStr().slice(0,7));
+      eq(rep.expense, 50000);
+      eq(rep.categories.filter(function(c){ return c.name === "التزامات"; })[0].remaining, 50000);
+      eq(state.transactions[0].bank, "بنك C");
+      eq(bankBalances()["بنك C"], -50000);
+      eq(document.getElementById("app").innerHTML.indexOf("مرة واحدة") >= 0, true);
+      eq(monthReport(todayStr().slice(0,7)).expense, 50000);  /* مرة واحدة بس */
+      /* دفع أكتر من المتبقي مرفوض */
+      document.getElementById("pay_" + d.id).value = "99999";
+      payDebt(d.id);
+      eq(state.transactions.length, 1);
+      /* حذف المعاملة بيرجّع المتبقي */
+      deleteTransaction(state.transactions[0].id); persist();
+      eq(debtRemaining(d), 600000);
+      /* السلفة: استرداد ميأثرش على التقارير والأرصدة */
+      view = "debts"; render();
+      document.getElementById("pay_" + l.id).value = "400";
+      receiveLent(l.id);
+      eq(debtRemaining(l), 60000);
+      eq(state.transactions.length, 0);
+      eq(monthReport(todayStr().slice(0,7)).income, 0);
+      /* إنجليزي + مسح */
+      state.lang = "en"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("What you owe") >= 0, true);
+      state.lang = "ar";
+      delDebt(l.id); delDebt(d.id);
+      eq(state.debts.length, 0);
+      window.alert = oa; window.confirm = oc;
+      reset(); render();
     });
 
     reset();
