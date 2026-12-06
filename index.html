@@ -1136,7 +1136,7 @@ var RC_NEG = [['المدفوع',-9],['الباقي',-9],['paid',-8],['change',-8
               ['ضريبه',-6],['ضريبة',-6],['vat',-6],['tax',-6],['السعر',-5],['price',-5],['الكميه',-6],
               ['الكمية',-6],['qty',-6],['رقم',-7],['فاتوره',-7],['فاتورة',-7],['invoice',-7],['ref',-6],
               ['هاتف',-8],['تليفون',-8],['موبايل',-8],['باركود',-6],['barcode',-6],['شكرا',-4],['thank',-4],
-              ['تاريخ',-3],['date',-3],['وقت',-3],['time',-3]];
+              ['تاريخ',-3],['date',-3],['وقت',-3],['time',-3],['الصنف',-8],['البيان',-8],['item',-6]];
 var RC_LABELS = ['رقم','تاريخ','فاتوره','فاتورة','عميل','كاشير','مندوب','صنف','الكميه','الكمية','السعر',
                  'الاجمالي','الاجمالى','المطلوب','المدفوع','الباقي','شكرا','هاتف','تليفون','عنوان','بيان',
                  'استبدال','ضريبه','ضريبة','total','invoice','cashier','date','receipt','thank'];
@@ -1185,14 +1185,15 @@ function rcPickAmount(lines){
   var best = null, freq = {};
   for(var i = 0; i < lines.length; i++){
     var L = lines[i], Lc = L.toLowerCase(), nums = rcAmounts(L), k;
+    var Ls = Lc.replace(/\s+/g, '');
     var score = 0;
-    for(k = 0; k < RC_POS.length; k++) if(Lc.indexOf(RC_POS[k][0]) >= 0) score += RC_POS[k][1];
-    for(k = 0; k < RC_NEG.length; k++) if(Lc.indexOf(RC_NEG[k][0]) >= 0) score += RC_NEG[k][1];
+    for(k = 0; k < RC_POS.length; k++) if(Ls.indexOf(RC_POS[k][0].replace(/\s+/g, '')) >= 0) score += RC_POS[k][1];
+    for(k = 0; k < RC_NEG.length; k++) if(Ls.indexOf(RC_NEG[k][0].replace(/\s+/g, '')) >= 0) score += RC_NEG[k][1];
     for(k = 0; k < nums.length; k++){
       var key = nums[k].v.toFixed(2);
       freq[key] = (freq[key] || 0) + 1;
     }
-    if(!nums.length && score > 0){
+    if(!nums.length && score >= 8){
       /* المبلغ ممكن ينزل في السطر اللي بعده لو الأعمدة بعيدة عن بعض */
       for(var j = i + 1; j < Math.min(lines.length, i + 3); j++){
         var nx = rcAmounts(lines[j]);
