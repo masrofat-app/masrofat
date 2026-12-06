@@ -66,7 +66,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ع</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ف</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -117,7 +117,7 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
-  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
           openingBalances:{},openingSince:null};
 }
@@ -150,6 +150,7 @@ function migrate(){
     changed = true;
   }
   if(!state.groups["دخان"]){ state.groups["دخان"] = "wants"; changed = true; }
+  if(!Array.isArray(state.accounts)){ state.accounts = []; changed = true; }
   if(changed) persist();
 }
 migrate();
@@ -407,15 +408,31 @@ var EN_KEYS = Object.keys(EN_DICT).sort(function(a,b){ return b.length - a.lengt
 
 /* يترجم النصوص العربية في HTML للإنجليزي. بيترجم التكست نودس بس (اللي خارج الوسوم)،
    فمبيقربش attributes زي value و onclick - البيانات بتفضل زي ما هي. */
+/* أسماء كتبها هو بنفسه (حسابات/فئات): متتترجمش ولا تتبوّظ بالقاموس */
+function userNames(){
+  var out = [];
+  (state.accounts || []).forEach(function(a){ out.push(a.name); });
+  ["expense","income"].forEach(function(ty){
+    ((state.categories && state.categories[ty]) || []).forEach(function(c){
+      if(!EN_DICT[c] && out.indexOf(c) < 0) out.push(c);
+    });
+  });
+  return out.filter(function(n){ return n && /[\u0600-\u06FF]/.test(n); }).sort(function(a,b){ return b.length - a.length; });
+}
 function TR(html){
   if(state.lang !== "en" || html == null) return html;
   var parts = String(html).split(/(<[^>]*>)/g);
   for(var i = 0; i < parts.length; i += 2){
     var seg = parts[i];
     if(!seg || !/[\u0600-\u06FF]/.test(seg)) continue;
+    var prot = userNames();
+    for(var p = 0; p < prot.length; p++){
+      if(seg.indexOf(prot[p]) >= 0) seg = seg.split(prot[p]).join("\uE000" + p + "\uE001");
+    }
     for(var k = 0; k < EN_KEYS.length; k++){
       if(seg.indexOf(EN_KEYS[k]) >= 0) seg = seg.split(EN_KEYS[k]).join(EN_DICT[EN_KEYS[k]]);
     }
+    for(var q = 0; q < prot.length; q++) seg = seg.split("\uE000" + q + "\uE001").join(prot[q]);
     parts[i] = seg;
   }
   return parts.join("");
@@ -648,12 +665,67 @@ function parseOpeningAmount(str){
   var v = parseAmount(s);
   return neg ? -v : v;
 }
+/* حسابات إضافية من عنده (بنك/كارت/نقدي) بجانب الأربعة الجاهزين */
+var BUILTIN_ACCTS = ["بنك A","بنك C","كارت T","نقدي"];
+function customAccounts(){ return (state.accounts || []); }
+function acctTypeLabel(ty){ return ty === "card" ? tw("كارت","Card") : (ty === "cash" ? tw("نقدي","Cash") : tw("بنك","Bank")); }
+function acctUsed(name){
+  if(state.transactions.some(function(t){ return t.bank === name || t.toBank === name; })) return true;
+  if((state.recurring || []).some(function(r){ return r.bank === name; })) return true;
+  return !!((state.openingBalances || {})[name]);
+}
+function customAcctOptions(sel){
+  return customAccounts().map(function(a){
+    return '<option value="' + esc(a.name) + '"' + (a.name === sel ? " selected" : "") + '>' + esc(a.name) + '</option>';
+  }).join("");
+}
+function addAccount(){
+  var name = document.getElementById("f_acct_name").value.trim();
+  var ty = document.getElementById("f_acct_type").value;
+  if(!name){ __alertT(tw("اكتب اسم الحساب", "Enter the account name")); return; }
+  var low = name.toLowerCase();
+  var dup = BUILTIN_ACCTS.concat(customAccounts().map(function(a){ return a.name; })).some(function(n){ return n.toLowerCase() === low; })
+    || low === "كاش" || low === "cash";
+  if(dup){ __alertT(tw("الاسم ده موجود بالفعل", "This name already exists")); return; }
+  if(["bank","card","cash"].indexOf(ty) < 0) ty = "bank";
+  state.accounts.push({name: name, type: ty});
+  persist(); render();
+}
+function delAccount(btn){
+  var n = btn.getAttribute("data-acct");
+  var a = customAccounts().filter(function(x){ return x.name === n; })[0];
+  if(!a) return;
+  if(acctUsed(n)){ __alertT(tw("الحساب ده عليه معاملات أو تحويلات أو مصاريف شهرية أو رصيد بداية، مينفعش يتمسح", "This account is used by transactions, transfers, recurring expenses or an opening balance and cannot be deleted")); return; }
+  if(!__confirmT(tw("متأكد تمسح الحساب ده؟", "Delete this account?"))) return;
+  state.accounts = state.accounts.filter(function(x){ return x.name !== n; });
+  persist(); render();
+}
+function renderAccountsSection(){
+  var bb = bankBalances();
+  var h = '<h3>' + tw("حساباتي", "My accounts") + '</h3><div class="tablewrap"><table><tr><th>' + tw("الحساب","Account") + '</th><th>' + tw("النوع","Type") + '</th><th>' + tw("الرصيد","Balance") + '</th><th></th></tr>';
+  [["بنك A","bank"],["بنك C","bank"],["كارت T","card"],["نقدي","cash"]].forEach(function(a){
+    h += '<tr><td>' + a[0] + '</td><td>' + acctTypeLabel(a[1]) + '</td><td>' + fmt(bb[a[0]] || 0) + '</td><td class="small">' + tw("جاهز","built-in") + '</td></tr>';
+  });
+  customAccounts().forEach(function(a){
+    h += '<tr><td>' + esc(a.name) + '</td><td>' + acctTypeLabel(a.type) + '</td><td>' + fmt(bb[a.name] || 0) + '</td><td>'
+      + (acctUsed(a.name) ? '<span class="small">' + tw("مستخدم","in use") + '</span>' : '<button type="button" class="link danger" data-acct="' + esc(a.name) + '" onclick="delAccount(this)">' + tw("حذف","Delete") + '</button>') + '</td></tr>';
+  });
+  h += '</table></div>'
+    + '<label>' + tw("اسم حساب جديد:", "New account name:") + '</label><input id="f_acct_name" placeholder="' + tw("مثال: بنك D", "e.g. Bank D") + '">'
+    + '<label>' + tw("النوع:", "Type:") + '</label><select id="f_acct_type"><option value="bank">' + tw("بنك","Bank") + '</option><option value="card">' + tw("كارت","Card") + '</option><option value="cash">' + tw("نقدي","Cash") + '</option></select>'
+    + '<p><button class="main" onclick="addAccount()">' + tw("إضافة الحساب","Add account") + '</button></p>'
+    + '<p class="small">' + tw("تقدر تمسح بس الحساب اللي إنت ضفته ومفيش عليه معاملات ولا تحويلات ولا مصاريف شهرية ولا رصيد بداية. الأربع حسابات الجاهزة مش بتتمسح.", "You can delete only accounts you added that have no transactions, transfers, recurring expenses or opening balance. The four built-in accounts cannot be deleted.") + '</p>';
+  return h;
+}
+
 function saveOpeningBalances(){
   var sinceEl = document.getElementById("obSince");
   var since = sinceEl && sinceEl.value ? sinceEl.value : null;
   state.openingSince = since;
   var ob = {};
-  [["obBankA", "curBankA", "بنك A"], ["obBankC", "curBankC", "بنك C"], ["obCardT", "curCardT", "كارت T"], ["obCash", null, "نقدي"]].forEach(function(p){
+  var obList = [["obBankA", "curBankA", "بنك A"], ["obBankC", "curBankC", "بنك C"], ["obCardT", "curCardT", "كارت T"], ["obCash", null, "نقدي"]];
+  customAccounts().forEach(function(a, i){ obList.push(["obX" + i, "curX" + i, a.name]); });
+  obList.forEach(function(p){
     var el = document.getElementById(p[0]);
     if(!el) return;
     var curEl = p[1] ? document.getElementById(p[1]) : null;
@@ -751,9 +823,9 @@ function csvField(v){
 
 function buildCsv(month){
   var rows = listTransactions(month).slice().reverse();
-  var lines = [["الرقم","التاريخ","النوع","الفئة","المبلغ","ملاحظة"].join(",")];
+  var lines = [["الرقم","التاريخ","النوع","الفئة","المبلغ","ملاحظة","الحساب","إلى حساب"].join(",")];
   rows.forEach(function(t){
-    lines.push([t.id, t.date, (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), csvField(t.note)].join(","));
+    lines.push([t.id, t.date, (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), csvField(t.note), csvField(t.bank || "نقدي"), csvField(t.toBank || "")].join(","));
   });
   return "﻿" + lines.join("\r\n");
 }
@@ -800,9 +872,14 @@ function renderBankBreakdown(){
     + '<label>أو اكتب رصيد بنك C الحالي دلوقتي وهو يحسبها</label><input id="curBankC" dir="ltr" inputmode="decimal" placeholder="مثال: 15000.00">'
     + '<label>كارت T - رصيد البداية يوم 1/' + esc(since) + '</label><input id="obCardT" dir="ltr" inputmode="decimal" value="' + (ob["كارت T"] ? (ob["كارت T"] / 100) : '') + '" placeholder="0.00">'
     + '<label>أو اكتب رصيد كارت T الحالي دلوقتي وهو يحسبها</label><input id="curCardT" dir="ltr" inputmode="decimal" placeholder="مثال: 15000.00">'
+    + customAccounts().map(function(a, i){
+        return '<label>' + esc(a.name) + ' - ' + tw("رصيد البداية", "opening balance") + '</label><input id="obX' + i + '" dir="ltr" inputmode="decimal" value="' + (ob[a.name] ? (ob[a.name] / 100) : '') + '" placeholder="0.00">'
+          + '<label>' + tw("أو اكتب رصيده الحالي دلوقتي وهو يحسبها", "Or enter its current balance and it will be computed") + '</label><input id="curX' + i + '" dir="ltr" inputmode="decimal" placeholder="15000.00">';
+      }).join('')
     + '<label>نقدي (كاش في جيبك) - رصيد البداية</label><input id="obCash" dir="ltr" inputmode="decimal" value="' + (ob["نقدي"] ? (ob["نقدي"] / 100) : '') + '" placeholder="0.00">'
     + '<p><button class="main" onclick="saveOpeningBalances()">حفظ رصيد البداية</button></p>'
     + '<p class="small">لو كتبت رصيدك الحالي في البنك، التطبيق هيطرح منه معاملات البنك من أول الشهر ويحسب رصيد البداية لوحده. الرصيد ده بيتضاف للمرحّل في كل شهر.</p></details>';
+  h += renderAccountsSection();
   return h;
 }
 /* ==================== المصاريف الشهرية الثابتة ==================== */
@@ -878,7 +955,7 @@ function delRec(id){
 function acctOptions(sel){
   return [["بنك C","بنك C"],["بنك A","بنك A"],["كارت T","كارت T"],["نقدي",tw("نقدي (كاش)","Cash")]].map(function(o){
     return '<option value="' + o[0] + '"' + (o[0] === sel ? " selected" : "") + '>' + o[1] + '</option>';
-  }).join("");
+  }).join("") + customAcctOptions(sel);
 }
 
 function renderTransferSection(){
@@ -931,7 +1008,7 @@ function renderRecurringSection(){
     + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_rec_amount" dir="ltr" inputmode="decimal" placeholder="79">'
     + '<label>' + tw("منين؟ (كاش ولا بنك)", "From where? (cash or bank)") + '</label><select id="f_rec_bank">'
     + '<option value="">' + tw("نقدي (كاش)", "Cash") + '</option><option value="بنك A">بنك A</option>'
-    + '<option value="بنك C">بنك C</option><option value="كارت T">كارت T</option></select>'
+    + '<option value="بنك C">بنك C</option><option value="كارت T">كارت T</option>' + customAcctOptions("") + '</select>'
     + '<label>' + tw("الفئة:", "Category:") + '</label><select id="f_rec_cat">'
     + state.categories.expense.map(function(c){ return '<option value="' + esc(c) + '">' + esc(c) + '</option>'; }).join("") + '</select>'
     + '<label>' + tw("يوم الخصم من الشهر (1-31):", "Day of month (1-31):") + '</label><input id="f_rec_day" dir="ltr" inputmode="numeric" placeholder="1">'
@@ -1039,7 +1116,7 @@ function renderAdd(){
     + '<option value=""' + (!(t && t.bank) ? " selected" : "") + '>نقدي (كاش)</option>'
     + '<option value="بنك A"' + (t && t.bank==="بنك A" ? " selected" : "") + '>بنك A</option>'
     + '<option value="بنك C"' + (t && t.bank==="بنك C" ? " selected" : "") + '>بنك C</option>'
-    + '<option value="كارت T"' + (t && t.bank==="كارت T" ? " selected" : "") + '>كارت T</option></select>'
+    + '<option value="كارت T"' + (t && t.bank==="كارت T" ? " selected" : "") + '>كارت T</option>' + customAcctOptions(t ? t.bank : "") + '</select>'
     + '<label>ملاحظة (اختياري)</label>'
     + '<input id="f_note" value="' + (t ? esc(t.note) : '') + '">'
     + '<button class="main" type="submit">' + (t ? 'حفظ' : 'تسجيل') + '</button>'
@@ -1826,7 +1903,7 @@ function renderImport(){
         + '<option value="income"' + (it.type === "income" ? ' selected' : '') + '>دخل</option></select></td>'
         + '<td><input class="imp-cat" data-i="' + i + '" list="catsImp" value="' + esc(it.category) + '"></td>'
         + '<td>' + fmt(it.amount) + '</td>'
-        + '<td class="small">' + (it.bank ? '<b>' + esc(it.bank) + '</b>: ' : '<select class="imp-bank" data-i="' + i + '"><option value="">البنك؟</option><option value="بنك A">بنك A</option><option value="بنك C">بنك C</option></select> ') + esc(it.note).slice(0, 60)
+        + '<td class="small">' + (it.bank ? '<b>' + esc(it.bank) + '</b>: ' : '<select class="imp-bank" data-i="' + i + '"><option value="">البنك؟</option><option value="بنك A">بنك A</option><option value="بنك C">بنك C</option>' + customAcctOptions("") + '</select> ') + esc(it.note).slice(0, 60)
         + (it.dup ? ' <b style="color:#c62828">مكرر</b>' : '')
         + (it.internal ? ' <b style="color:#e65100">تحويل داخلي؟</b>' : '') + '</td></tr>';
     });
@@ -1923,6 +2000,8 @@ function parseBankField(s){
   if(v === "بنك a" || v === "a" || v === "بنك أ") return "بنك A";
   if(v === "بنك c" || v === "c") return "بنك C";
   if(v === "كارت t" || v === "كارت ت" || v === "t") return "كارت T";
+  var ca = customAccounts().filter(function(a){ return a.name.toLowerCase() === v; })[0];
+  if(ca) return ca.name;
   throw new Error("مصدر مش معروف: " + s + " (اكتب نقدي أو بنك a أو بنك c أو كارت t)");
 }
 
@@ -2294,7 +2373,7 @@ function renderSavings(){
     + '<select id="f_transfer_src">'
     + '<option value="">' + tw("من نقدي (كاش)", "from Cash") + '</option>'
     + '<option value="بنك A">' + tw("من بنك A", "from Bank A") + '</option>'
-    + '<option value="بنك C">' + tw("من بنك C", "from Bank C") + '</option></select>'
+    + '<option value="بنك C">' + tw("من بنك C", "from Bank C") + '</option>' + customAcctOptions("") + '</select>'
     + '<button type="button" onclick="transferToCardT()">' + tw("حوّل", "Move") + '</button></div>'
     + '<p class="small">' + tw("التحويل بينقص المصدر ويزود كارت T، ويتسجل كادخار في نفس الوقت.", "The move reduces the source, increases Card T, and is recorded as savings at the same time.") + '</p>';
   h += '<div class="card income">' + tw("ادخرت الشهر ده", "Saved this month")
@@ -2412,7 +2491,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ع", "Version 2026-12-06 L") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ف", "Version 2026-12-06 M") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -3640,6 +3719,66 @@ if(location.search.indexOf("selftest") >= 0){
       eq(state.categories.expense.indexOf("قهوة") < 0, true);
       state.lang = "en"; view = "add"; render();
       eq(document.getElementById("app").innerHTML.indexOf("Cigarettes") >= 0, true);
+      state.lang = "ar"; reset(); render();
+    });
+
+    t("custom names survive English translation", function(){
+      reset(); state.accounts = [{name:"محفظة", type:"cash"}];
+      state.categories.expense.push("حفظ قهوة");
+      state.lang = "en";
+      eq(TR("<td>محفظة</td><td>حفظ قهوة</td><td>حفظ</td>"), "<td>محفظة</td><td>حفظ قهوة</td><td>Save</td>");
+      state.lang = "ar"; reset();
+    });
+    t("custom accounts: add, use everywhere, delete rules, migrate", function(){
+      reset();
+      eq(Array.isArray(state.accounts), true);
+      view = "home"; render();
+      var oa = window.alert; window.alert = function(){};
+      document.getElementById("f_acct_name").value = "بنك D";
+      document.getElementById("f_acct_type").value = "bank";
+      addAccount();
+      eq(state.accounts.length, 1);
+      eq(state.accounts[0].type, "bank");
+      document.getElementById("f_acct_name").value = "بنك C"; addAccount();
+      document.getElementById("f_acct_name").value = "بنك d"; addAccount();
+      document.getElementById("f_acct_name").value = "كاش"; addAccount();
+      eq(state.accounts.length, 1);
+      /* appears in add form, transfer, recurring, CSV, JSON, balances */
+      view = "add"; render();
+      var app = document.getElementById("app").innerHTML;
+      eq(document.getElementById("f_bank").innerHTML.indexOf("بنك D") >= 0, true);
+      eq(document.getElementById("f_tr_from").innerHTML.indexOf("بنك D") >= 0, true);
+      eq(document.getElementById("f_tr_to").innerHTML.indexOf("بنك D") >= 0, true);
+      eq(document.getElementById("f_rec_bank").innerHTML.indexOf("بنك D") >= 0, true);
+      state.openingBalances = {"بنك D": 100000}; state.openingSince = "2026-12";
+      var tr = {id: state.nextId++, type:"transfer", amount:30000, category:"تحويل", date:"2026-12-03", note:"", nature:"fixed", bank:"بنك D", toBank:"نقدي"};
+      state.transactions.push(tr);
+      var e1 = addTransaction("expense", 5000, "أكل ومشروبات", "2026-12-04", "x", "variable"); e1.bank = "بنك D";
+      var bb = bankBalances();
+      eq(bb["بنك D"], 100000 - 30000 - 5000);
+      eq(bb["نقدي"], 30000);
+      eq(monthReport("2026-12").expense, 5000);
+      eq(parseBankField("بنك D"), "بنك D");
+      var csv = buildCsv("2026-12");
+      eq(csv.indexOf("بنك D") >= 0, true);
+      eq(exportData().indexOf("بنك D") >= 0, true);
+      /* delete blocked while used */
+      var b = document.createElement("button"); b.setAttribute("data-acct", "بنك D");
+      delAccount(b);
+      eq(state.accounts.length, 1);
+      /* opening balance editor includes it */
+      view = "home"; render();
+      eq(document.getElementById("obX0") != null, true);
+      /* built-ins protected */
+      var b2 = document.createElement("button"); b2.setAttribute("data-acct", "بنك A"); delAccount(b2);
+      /* unused custom can be deleted */
+      state.accounts.push({name:"محفظة", type:"cash"});
+      var oc = window.confirm; window.confirm = function(){ return true; };
+      var b3 = document.createElement("button"); b3.setAttribute("data-acct", "محفظة"); delAccount(b3);
+      window.confirm = oc; window.alert = oa;
+      eq(state.accounts.length, 1);
+      state.lang = "en"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("My accounts") >= 0, true);
       state.lang = "ar"; reset(); render();
     });
 
