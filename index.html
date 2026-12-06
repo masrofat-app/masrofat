@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ه</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 و</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2261,17 +2261,33 @@ function debtEndInfo(d, todayIso){
   return {left: left, end: end, done: false, paidCount: k, start: sm || null, sched: sched, mismatch: mismatch};
 }
 /* القسط فيه فايدة: عرض بس. لو فيه أصل القسط الأصلي نقسمه على المدة، وإلا نقسم المتبقي (الأصل) على الأقساط الباقية */
+/* معدل الفايدة الشهري من الأصل P والقسط M وعدد الأقساط n (معادلة القسط الثابت، بالتقسيم المتكرر). تقريبي */
+function annuityRate(P, M, n){
+  if(!(P > 0) || !(M > 0) || !(n >= 1) || M * n <= P) return null;
+  var lo = 0, hi = 1, i;
+  function pv(r){ return r === 0 ? M * n : M * (1 - Math.pow(1 + r, -n)) / r; }
+  for(i = 0; i < 200; i++){ var mid = (lo + hi) / 2; if(pv(mid) > P) lo = mid; else hi = mid; }
+  var r = (lo + hi) / 2;
+  return {monthly: r * 100, annual: (Math.pow(1 + r, 12) - 1) * 100, nominal: r * 1200};
+}
+function intPctLine(pct, rate){
+  return tw("نسبة الفايدة: " + pct1(pct) + "% من الأصل", "Interest: " + pct1(pct) + "% of the principal")
+    + (rate ? tw(" · الفايدة الشهرية ≈ " + (Math.round(rate.monthly * 100) / 100).toFixed(2) + "% · السنوية الفعلية ≈ " + pct1(rate.annual) + "% (تقريبي)", " · monthly rate ≈ " + (Math.round(rate.monthly * 100) / 100).toFixed(2) + "% · effective annual ≈ " + pct1(rate.annual) + "% (approximate)") : '');
+}
+function pct1(x){ return (Math.round(x * 10) / 10).toFixed(1); }
 function debtIntInfo(d, ei){
   if(!d.hasInt || !(d.monthly > 0) || !ei || !(ei.left > 0)) return null;
   var rem = debtRemaining(d);
   var r = {remPart: Math.round(rem / ei.left), left: ei.left, rem: rem};
   r.remInt = d.monthly - r.remPart;
   r.remTotalInt = d.monthly * ei.left - rem;
+  if(r.remTotalInt > 0 && rem > 0){ r.remPct = r.remTotalInt / rem * 100; r.remRate = annuityRate(rem, d.monthly, ei.left); }
   if(d.principal > 0 && d.months > 0){
     r.p0 = d.principal;
     r.planPart = Math.round(d.principal / d.months);
     r.planInt = d.monthly - r.planPart;
     r.planTotalInt = d.monthly * d.months - d.principal;
+    if(r.planTotalInt > 0){ r.planPct = r.planTotalInt / d.principal * 100; r.planRate = annuityRate(d.principal, d.monthly, d.months); }
   }
   return r;
 }
@@ -2491,10 +2507,12 @@ function renderDebts(){
             c += '<div class="small" style="background:#fff;border-radius:8px;padding:6px;margin-top:4px"><b>' + tw("الفايدة في القسط (للعرض بس):", "Interest in the installment (display only):") + '</b>';
             if(ii.p0){
               c += '<div>' + tw("حسب أصل القسط الأصلي " + fmt(ii.p0) + " على " + d.months + " شهر: الأصل في القسط ", "Based on original principal " + fmt(ii.p0) + " over " + d.months + " months: principal per installment ") + fmt(ii.planPart) + tw("، الفايدة في القسط ", ", interest per installment ") + fmt(ii.planInt) + '</div>'
-                + '<div>' + tw("إجمالي الفايدة على القسط كله: ", "Total interest over the whole plan: ") + fmt(ii.planTotalInt) + '</div>';
+                + '<div>' + tw("إجمالي الفايدة على القسط كله: ", "Total interest over the whole plan: ") + fmt(ii.planTotalInt) + '</div>'
+                + (ii.planPct != null ? '<div>' + intPctLine(ii.planPct, ii.planRate) + '</div>' : '');
             }
             c += '<div>' + tw("حسب المتبقي (الأصل) " + fmt(ii.rem) + " على " + ii.left + " قسط باقي: الأصل في القسط ", "Based on remaining principal " + fmt(ii.rem) + " over " + ii.left + " installments left: principal per installment ") + fmt(ii.remPart) + tw("، الفايدة في القسط ", ", interest per installment ") + fmt(ii.remInt) + '</div>'
-              + '<div>' + tw("الفايدة في الأقساط الباقية: ", "Interest in the installments left: ") + fmt(ii.remTotalInt) + '</div></div>';
+              + '<div>' + tw("الفايدة في الأقساط الباقية: ", "Interest in the installments left: ") + fmt(ii.remTotalInt) + '</div>'
+              + (ii.remPct != null ? '<div>' + intPctLine(ii.remPct, ii.remRate) + '</div>' : '') + '</div>';
           }
           if(ei.start) c += '<div class="small">' + tw("بدأ في: ", "Started: ") + '<b>' + monthLabel(ei.start) + '</b>'
             + (ei.sched && ei.sched !== ei.end ? ' · ' + tw("حسب البداية والمدة كان المفروض يخلص: ", "by start date and duration it should end: ") + monthLabel(ei.sched) : '') + '</div>';
@@ -2839,7 +2857,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ه", "Version 2026-12-06 Y") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 و", "Version 2026-12-06 Z") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4452,6 +4470,37 @@ if(location.search.indexOf("selftest") >= 0){
       var d = state.debts[state.debts.length - 1];
       eq(d.hasInt, true); eq(d.principal, 500000);
       window.alert = oa;
+    });
+
+    t("interest percentage and approximate annual rate", function(){
+      /* 12 أقساط × 1000 على أصل 10000: فايدة 2000 = 20% */
+      var r = annuityRate(1000000, 100000, 12);
+      eq(Math.abs(r.monthly - 2.923) < 0.01, true);
+      eq(Math.abs(r.annual - 41.30) < 0.1, true);
+      /* التحقق بالمعادلة: القيمة الحالية بالمعدل المحسوب = الأصل */
+      var m = r.monthly / 100, pv = 100000 * (1 - Math.pow(1 + m, -12)) / m;
+      eq(Math.abs(pv - 1000000) < 1, true);
+      /* مفيش فايدة أو بيانات ناقصة: مفيش حاجة */
+      eq(annuityRate(1200000, 100000, 12), null);
+      eq(annuityRate(1500000, 100000, 12), null);
+      eq(annuityRate(1000000, 100000, 0), null);
+      eq(annuityRate(0, 100000, 12), null);
+      reset();
+      var cur = currentMonth();
+      state.debts = [{id: 3, type: "inst", name: "Test K", total: 1000000, monthly: 100000, months: 12, start: cur + "-01", paidBefore: 0, norm: true, hasInt: true, principal: 1000000, interest: [], repayments: []}];
+      var e = debtEndInfo(state.debts[0]);
+      var ii = debtIntInfo(state.debts[0], e);
+      eq(Math.round(ii.planPct), 20); eq(ii.planTotalInt, 200000);
+      eq(ii.planRate != null, true);
+      state.debts[0].principal = 1200000;
+      ii = debtIntInfo(state.debts[0], e);
+      eq(ii.planPct, undefined);
+      state.debts[0].months = 0; state.debts[0].principal = 1000000;
+      var e0 = debtEndInfo(state.debts[0]);
+      ii = debtIntInfo(state.debts[0], e0);
+      eq(ii.p0, undefined);
+      view = "debts"; render();
+      eq(document.body.innerHTML.indexOf("%") >= 0, true);
     });
 
     t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
