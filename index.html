@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ج</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 د</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2526,7 +2526,8 @@ function renderDebts(){
     + (function(){
       var q = debtInterestSummary();
       if(!q.any) return '';
-      return '<div class="sub"><b>' + tw("إجمالي اللي عليك بالفايدة: ", "Total owed including interest: ") + numIso(fmt(q.base)) + '</b> · ' + tw("منها فوايد ", "of which interest ") + numIso(fmt(q.total)) + tw(" بنسبة ", " at ") + pct1(q.pct) + '%</div>';
+      return '<div class="sub"><b>' + tw("إجمالي اللي عليك بالفايدة: ", "Total owed including interest: ") + numIso(fmt(q.base)) + '</b></div>'
+        + '<div class="sub">' + tw("منها فوايد ", "of which interest ") + numIso(fmt(q.total)) + tw(" بنسبة ", " at ") + pct1(q.pct) + '%</div>';
     })() + '</div>'
     + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div>'
     + (function(){
@@ -2919,7 +2920,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ج", "Version 2026-12-06 AD") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 د", "Version 2026-12-06 AE") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
