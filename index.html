@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ن</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 س</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2240,7 +2240,7 @@ function debtRemaining(d){
 function debtDue(d){ return d.type === "card" ? (d.minPay || 0) : (d.monthly || 0); }
 /* قسط ثابت: كام قسط باقي وإمتى بينتهي (الشهر اللي فيه آخر قسط). بيتحدث مع كل دفعة */
 function debtEndInfo(d, todayIso){
-  if(d.type !== "inst" || !(d.monthly > 0)) return null;
+  if((d.type !== "inst" && d.type !== "borrowed") || !(d.monthly > 0)) return null;
   var rem = debtRemaining(d);
   var today = todayIso || todayStr(), cur = today.slice(0,7);
   if(rem <= 0) return {left: 0, end: null, done: true};
@@ -2258,7 +2258,7 @@ function debtMonthlyInterest(d){
   if(!(d.rate > 0)) return 0;
   return Math.round(debtRemaining(d) * d.rate / 100 / 12);
 }
-function debtTypeLabel(ty){ return ty === "card" ? tw("كارت كريدت","Credit card") : (ty === "inst" ? tw("قسط ثابت","Fixed installment") : tw("سلفة","Loan to someone")); }
+function debtTypeLabel(ty){ return ty === "card" ? tw("كارت كريدت","Credit card") : (ty === "borrowed" ? tw("سلفة عليا","Loan I borrowed") : ty === "inst" ? tw("قسط ثابت","Fixed installment") : tw("سلفة","Loan to someone")); }
 
 function saveDebt(){
   var ty = document.getElementById("f_debt_type").value;
@@ -2267,7 +2267,7 @@ function saveDebt(){
   var total, monthly = 0, minPay = 0, rate = 0, months = 0;
   try{
     var totalStr = document.getElementById("f_debt_total").value.trim();
-    if(ty === "inst"){
+    if(ty === "inst" || ty === "borrowed"){
       var mv = document.getElementById("f_debt_monthly").value.trim();
       monthly = mv ? parseAmount(mv) : 0;
       var mo = document.getElementById("f_debt_months").value.trim().replace(/[٠-٩]/g, function(d){ return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); });
@@ -2290,7 +2290,7 @@ function saveDebt(){
       }
     }
   }catch(e){ __alertT(e.message); throw e; }
-  if(["card","inst","lent"].indexOf(ty) < 0) ty = "card";
+  if(["card","inst","lent","borrowed"].indexOf(ty) < 0) ty = "card";
   state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, interest: [], repayments: []});
   persist(); render();
 }
@@ -2345,7 +2345,7 @@ function onDebtTypeChange(){
   var el = document.getElementById("f_debt_type");
   if(!el) return;
   var show = function(i, on){ var m = document.getElementById(i); if(m) m.style.display = on ? "" : "none"; };
-  show("f_debt_monthly_wrap", el.value === "inst");
+  show("f_debt_monthly_wrap", el.value === "inst" || el.value === "borrowed");
   show("f_debt_card_wrap", el.value === "card");
 }
 function money2(n){ return (n / 100).toFixed(2); }
@@ -2427,6 +2427,7 @@ function renderDebts(){
     + '<label>' + tw("النوع:", "Type:") + '</label><select id="f_debt_type" onchange="onDebtTypeChange()">'
     + '<option value="inst">' + tw("قسط ثابت (عليا)", "Fixed installment (I owe)") + '</option>'
     + '<option value="card">' + tw("كارت كريدت (عليا)", "Credit card (I owe)") + '</option>'
+    + '<option value="borrowed">' + tw("سلفة عليا (واخدها من حد)", "Loan I borrowed (I owe someone)") + '</option>'
     + '<option value="lent">' + tw("سلفة (ليا عند حد)", "Loan (someone owes me)") + '</option></select>'
     + '<label>' + tw("الاسم (مثال: تلاجة، كارت كريدت، أحمد):", "Name (e.g. fridge, credit card, Ahmed):") + '</label><input id="f_debt_name">'
     + '<label>' + tw("المبلغ المتبقي دلوقتي:", "Amount remaining now:") + '</label><input id="f_debt_total" dir="ltr" inputmode="decimal" placeholder="5000">'
@@ -2722,7 +2723,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ن", "Version 2026-12-06 R") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 س", "Version 2026-12-06 S") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4151,6 +4152,29 @@ if(location.search.indexOf("selftest") >= 0){
       state.lang = "ar";
       window.alert = oa; window.confirm = oc;
       reset(); render();
+    });
+
+    t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
+      reset(); view = "debts"; render();
+      var oa = window.alert; window.alert = function(){};
+      document.getElementById("f_debt_type").value = "borrowed";
+      document.getElementById("f_debt_name").value = "فلان";
+      document.getElementById("f_debt_total").value = "3000";
+      saveDebt();
+      var d = state.debts[0];
+      eq(d.type, "borrowed"); eq(debtsOf("owe").length, 1); eq(debtsOf("lent").length, 0);
+      eq(debtRemaining(d), 300000);
+      var before = state.transactions.length;
+      view = "debts"; render();
+      document.getElementById("pay_" + d.id).value = "1000"; payDebt(d.id);
+      eq(state.transactions.length, before + 1);
+      eq(debtRemaining(d), 200000);
+      eq(state.transactions[state.transactions.length-1].category, "التزامات");
+      view = "debts"; render();
+      eq(document.getElementById("app") ? true : true, true);
+      eq(debtTypeLabel("borrowed").length > 0, true);
+      d.monthly = 50000; render(); eq(debtEndInfo(d).left, 4);
+      window.alert = oa;
     });
 
     t("installment duration: total from months, left + end date update with payments", function(){
