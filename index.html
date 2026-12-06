@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 و</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ي</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2291,6 +2291,26 @@ function debtIntInfo(d, ei){
   }
   return r;
 }
+/* ملخص الفايدة على كل الالتزامات (عرض بس) */
+function debtInterestSummary(){
+  var r = {planTotal: 0, planCount: 0, noPrincipal: 0, left: 0, leftCount: 0, cardAdded: 0, cardCount: 0};
+  (state.debts || []).forEach(function(d){
+    if(d.type === "card"){
+      var a = debtInterestSum(d);
+      if(a > 0){ r.cardAdded += a; r.cardCount++; }
+      return;
+    }
+    if(d.type === "lent" || !d.hasInt) return;
+    var ei = debtEndInfo(d), ii = debtIntInfo(d, ei);
+    if(d.principal > 0 && d.months > 0 && d.monthly > 0){
+      var t = d.monthly * d.months - d.principal;
+      if(t > 0){ r.planTotal += t; r.planCount++; }
+    } else r.noPrincipal++;
+    if(ii && ii.remTotalInt > 0){ r.left += ii.remTotalInt; r.leftCount++; }
+  });
+  r.any = r.planCount > 0 || r.leftCount > 0 || r.cardCount > 0;
+  return r;
+}
 function toggleDebtInt(id){
   var d = debtById(id); if(!d) return;
   d.hasInt = !d.hasInt; persist(); render();
@@ -2474,7 +2494,17 @@ function renderDebts(){
     + '<div class="card expense">' + tw("عليك (المتبقي)", "You owe (remaining)") + '<div class="num">' + fmt(oweTotal) + '</div>'
     + '<div class="sub">' + tw("دفعات الشهر ده: مدفوع ", "This month's payments: paid ") + fmt(paidMonth) + tw(" من ", " of ") + fmt(dueMonth)
     + (intTotal > 0 ? ' · ' + tw("فوايد اتضافت: ", "interest added: ") + fmt(intTotal) : '') + '</div></div>'
-    + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div></div>';
+    + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div>'
+    + (function(){
+      var q = debtInterestSummary();
+      if(!q.any) return '';
+      return '<div class="card" id="int_summary" style="background:#b45309;color:#fff">' + tw("الفايدة اللي بتدفعها (للعرض بس)", "Interest you are paying (display only)")
+        + (q.planCount ? '<div class="sub">' + tw("إجمالي الفايدة على الأقساط كلها (حسب أصل القسط الأصلي، " + q.planCount + " قسط): ", "Total interest over the whole plans (by original principal, " + q.planCount + " installment(s)): ") + '<b>' + fmt(q.planTotal) + '</b></div>' : '')
+        + (q.leftCount ? '<div class="sub">' + tw("الفايدة اللي لسه في الأقساط الباقية (حسب المتبقي، " + q.leftCount + " قسط): ", "Interest still left in the remaining installments (by remaining principal, " + q.leftCount + " installment(s)): ") + '<b>' + fmt(q.left) + '</b></div>' : '')
+        + (q.cardCount ? '<div class="sub">' + tw("فوايد الكروت اللي اتضافت لحد دلوقتي (" + q.cardCount + " كارت): ", "Card interest added so far (" + q.cardCount + " card(s)): ") + '<b>' + fmt(q.cardAdded) + '</b></div>' : '')
+        + (q.noPrincipal ? '<div class="sub">' + tw(q.noPrincipal + " قسط فيه فايدة من غير أصل أصلي: مش داخل في الرقم الأول.", q.noPrincipal + " installment(s) with interest but no original principal: not in the first figure.") + '</div>' : '')
+        + '</div>';
+    })() + '</div>';
   var rep = monthReport(month);
   var bud = (state.budgets[month] || {})["التزامات"];
   var spentObl = 0;
@@ -2857,7 +2887,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 و", "Version 2026-12-06 Z") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ي", "Version 2026-12-06 AA") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4501,6 +4531,31 @@ if(location.search.indexOf("selftest") >= 0){
       eq(ii.p0, undefined);
       view = "debts"; render();
       eq(document.body.innerHTML.indexOf("%") >= 0, true);
+    });
+
+    t("interest summary card: plan total, left, card interest, display only", function(){
+      reset();
+      var cur = currentMonth();
+      state.debts = [
+        {id: 1, type: "inst", name: "Test L", total: 1000000, monthly: 100000, months: 12, start: cur + "-01", paidBefore: 0, norm: true, hasInt: true, principal: 1000000, interest: [], repayments: []},
+        {id: 2, type: "inst", name: "Test M", total: 500000, monthly: 60000, months: 10, paidBefore: 0, norm: true, hasInt: true, interest: [], repayments: []},
+        {id: 3, type: "card", name: "Test N", total: 800000, minPay: 0, rate: 0, months: 0, interest: [{date: "2026-01-01", amount: 30000}, {date: "2026-02-01", amount: 20000}], repayments: []},
+        {id: 4, type: "inst", name: "Test O", total: 300000, monthly: 100000, months: 3, paidBefore: 0, norm: true, interest: [], repayments: []}
+      ];
+      var q = debtInterestSummary();
+      eq(q.planTotal, 200000); eq(q.planCount, 1);
+      eq(q.noPrincipal, 1);
+      eq(q.cardAdded, 50000); eq(q.cardCount, 1);
+      /* المتبقي: Test L = 100000*12-1000000 = 200000 ، Test M = 60000*10-500000 = 100000 */
+      eq(q.left, 300000); eq(q.leftCount, 2);
+      var nt = state.transactions.length;
+      view = "debts"; render();
+      eq(state.transactions.length, nt);
+      eq(!!document.getElementById("int_summary"), true);
+      state.debts = [{id: 5, type: "inst", name: "Test P", total: 300000, monthly: 100000, months: 3, paidBefore: 0, norm: true, interest: [], repayments: []}];
+      eq(debtInterestSummary().any, false);
+      render();
+      eq(!!document.getElementById("int_summary"), false);
     });
 
     t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
