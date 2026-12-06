@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ب</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ج</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2247,6 +2247,8 @@ function debtRemaining(d){
   return Math.max(0, total - debtPrincipalPaid(d));
 }
 /* المبلغ الشهري المتوقع: قسط ثابت = المبلغ الشهري، كارت = الحد الأدنى */
+/* عزل الرقم عشان ترتيبه مايتقلبش جوه سطر عربي */
+function numIso(s){ return '<span dir="ltr" style="unicode-bidi:isolate">' + s + '</span>'; }
 function debtDue(d){ return d.type === "card" ? (d.minPay || 0) : (d.monthly || 0); }
 /* قسط ثابت: كام قسط باقي وإمتى بينتهي (الشهر اللي فيه آخر قسط). بيتحدث مع كل دفعة */
 function debtEndInfo(d, todayIso){
@@ -2519,12 +2521,12 @@ function renderDebts(){
   var h = '<h1>' + tw("الديون والسلف", "Debts and loans") + '</h1>';
   h += '<div class="cards">'
     + '<div class="card expense">' + tw("عليك (المتبقي)", "You owe (remaining)") + '<div class="num">' + fmt(oweTotal) + '</div>'
-    + '<div class="sub">' + tw("دفعات الشهر ده: مدفوع ", "This month's payments: paid ") + fmt(paidMonth) + tw(" من ", " of ") + fmt(dueMonth)
-    + (intTotal > 0 ? ' · ' + tw("فوايد اتضافت: ", "interest added: ") + fmt(intTotal) : '') + '</div>'
+    + '<div class="sub">' + tw("دفعات الشهر ده: مدفوع ", "This month's payments: paid ") + numIso(fmt(paidMonth)) + tw(" من ", " of ") + numIso(fmt(dueMonth))
+    + (intTotal > 0 ? ' · ' + tw("فوايد اتضافت (جوه المتبقي): ", "interest added (inside the remaining): ") + numIso(fmt(intTotal)) : '') + '</div>'
     + (function(){
       var q = debtInterestSummary();
       if(!q.any) return '';
-      return '<div class="sub"><b>' + tw("منها فوايد " + pct1(q.pct) + "%", "Of which interest " + pct1(q.pct) + "%") + '</b> · ' + tw("إجمالي اللي عليك بالفايدة: ", "Total owed including interest: ") + fmt(q.base) + '</div>';
+      return '<div class="sub"><b>' + tw("إجمالي اللي عليك بالفايدة: ", "Total owed including interest: ") + numIso(fmt(q.base)) + '</b> · ' + tw("منها فوايد ", "of which interest ") + numIso(fmt(q.total)) + tw(" بنسبة ", " at ") + pct1(q.pct) + '%</div>';
     })() + '</div>'
     + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div>'
     + (function(){
@@ -2917,7 +2919,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ب", "Version 2026-12-06 AC") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ج", "Version 2026-12-06 AD") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4598,6 +4600,28 @@ if(location.search.indexOf("selftest") >= 0){
       eq(debtInterestSummary().any, false);
       render();
       eq(!!document.getElementById("int_summary"), false);
+    });
+
+    t("red card: total = remaining + interest once, percent of that total", function(){
+      reset();
+      state.debts = [{id: 3, type: "inst", name: "Test W", total: 944028, monthly: 256012, months: 4, paidBefore: 0, norm: true, interest: [], repayments: []},
+        {id: 1, type: "inst", name: "Test U", total: 1816518, monthly: 300000, months: 10, paidBefore: 0, norm: true, hasInt: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "Test V", total: 9432876, minPay: 400000, rate: 0, norm: true, interest: [], repayments: []}];
+      view = "debts"; render();
+      var q = debtInterestSummary();
+      eq(q.remaining, 944028 + 1816518 + 9432876);
+      eq(q.inst, 300000 * 10 - 1816518);
+      eq(q.card, 0);
+      eq(q.base, q.remaining + q.inst);
+      eq(q.base, 13376904);
+      eq(q.pct.toFixed(1), "8.8");
+      var txt = document.querySelector(".cards").textContent;
+      eq(txt.indexOf("133,769.04") >= 0, true);
+      eq(txt.indexOf("11,834.82") >= 0, true);
+      state.debts[1].interest = [{date: todayStr(), amount: 50000}];
+      var q2 = debtInterestSummary();
+      eq(q2.base, q2.remaining + q2.inst);
+      eq(q2.remaining, q.remaining + 50000);
     });
 
     t("includes-interest payment reduces remaining by principal part only; full payment is the expense", function(){
