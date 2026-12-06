@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 س</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ع</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2246,10 +2246,21 @@ function debtEndInfo(d, todayIso){
   if(rem <= 0) return {left: 0, end: null, done: true};
   var left = Math.ceil(rem / d.monthly);
   var first = debtPaidSum(d, cur) >= d.monthly ? prevNext(cur)[1] : cur;
+  var sm = d.start ? d.start.slice(0,7) : "";
+  if(sm && sm > first) first = sm;   /* القسط لسه ماابتداش */
   var end = first;
   for(var i = 1; i < left && i < 600; i++) end = prevNext(end)[1];
   var k = d.months > 0 ? Math.max(0, d.months - left) : null;
-  return {left: left, end: end, done: false, paidCount: k};
+  if(k == null && d.paidBefore > 0){
+    var np = 0; state.transactions.forEach(function(t){ if(t.debtId === d.id) np++; });
+    k = d.paidBefore + np;
+  }
+  var sched = null;
+  if(sm && d.months > 0){ sched = sm; for(var j = 1; j < d.months && j < 600; j++) sched = prevNext(sched)[1]; }
+  return {left: left, end: end, done: false, paidCount: k, start: sm || null, sched: sched};
+}
+function monthsBetween(a, b){ /* عدد الشهور من a لحد b (a قبل b = موجب) */
+  return (parseInt(b.slice(0,4),10) - parseInt(a.slice(0,4),10)) * 12 + (parseInt(b.slice(5,7),10) - parseInt(a.slice(5,7),10));
 }
 function monthLabel(ym){
   return MONTH_NAMES[state.lang === "en" ? "en" : "ar"][parseInt(ym.slice(5,7), 10) - 1] + " " + ym.slice(0,4);
@@ -2264,7 +2275,7 @@ function saveDebt(){
   var ty = document.getElementById("f_debt_type").value;
   var name = document.getElementById("f_debt_name").value.trim();
   if(!name){ __alertT(tw("اكتب الاسم", "Enter a name")); return; }
-  var total, monthly = 0, minPay = 0, rate = 0, months = 0;
+  var total, monthly = 0, minPay = 0, rate = 0, months = 0, paidBefore = 0, start = "";
   try{
     var totalStr = document.getElementById("f_debt_total").value.trim();
     if(ty === "inst" || ty === "borrowed"){
@@ -2275,8 +2286,23 @@ function saveDebt(){
         months = parseInt(mo, 10);
         if(!(months >= 1 && months <= 600)){ __alertT(tw("عدد الشهور لازم يكون من 1 لـ 600", "Number of months must be between 1 and 600")); return; }
       }
-      if(!totalStr && months > 0 && monthly > 0) total = monthly * months;
+      var pbv = document.getElementById("f_debt_paidbefore").value.trim().replace(/[٠-٩]/g, function(d){ return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); });
+      if(pbv){
+        paidBefore = parseInt(pbv, 10);
+        if(!(paidBefore >= 0 && paidBefore <= 600) || (months > 0 && paidBefore > months)){ __alertT(tw("عدد الأقساط اللي اتدفعت لازم يكون من 0 لحد مدة القسط", "Installments already paid must be between 0 and the duration")); return; }
+      }
+      var sd = document.getElementById("f_debt_start").value.trim();
+      if(sd){
+        if(!validDate(sd)){ __alertT(tw("تاريخ البداية مش صحيح", "Start date is not valid")); return; }
+        start = sd;
+        if(!pbv && months > 0){
+          paidBefore = monthsBetween(sd.slice(0,7), currentMonth());
+          paidBefore = Math.max(0, Math.min(months, paidBefore));
+        }
+      }
+      if(!totalStr && months > 0 && monthly > 0) total = monthly * Math.max(0, months - paidBefore);
       else total = parseAmount(totalStr);
+      if(total <= 0 && !totalStr){ __alertT(tw("القسط خلص بالفعل حسب البيانات دي", "This installment is already finished by these numbers")); return; }
     } else {
       total = parseAmount(totalStr);
     }
@@ -2291,7 +2317,7 @@ function saveDebt(){
     }
   }catch(e){ __alertT(e.message); throw e; }
   if(["card","inst","lent","borrowed"].indexOf(ty) < 0) ty = "card";
-  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, interest: [], repayments: []});
+  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, start: start, paidBefore: paidBefore, interest: [], repayments: []});
   persist(); render();
 }
 function payDebt(id){
@@ -2388,10 +2414,13 @@ function renderDebts(){
         var totalPaid = debtPaidSum(d);
         var pct = d.total > 0 ? Math.min(100, Math.round(totalPaid / d.total * 1000) / 10) : 0;
         var ei = debtEndInfo(d);
+        if(d.months > 0 && ei && ei.paidCount != null) pct = Math.min(100, Math.round(ei.paidCount / d.months * 1000) / 10);
         c += '<div class="small">' + (rem > 0 ? tw("باقي ", "") + ei.left + tw(" قسط (شهر) على الانتهاء", " installments (months) left") : tw("القسط خلص", "Installment finished")) + ' · ' + pct + '%</div>';
         if(rem > 0){
           c += '<div class="small">' + tw("بينتهي في: ", "Ends: ") + '<b>' + monthLabel(ei.end) + '</b>'
-            + (ei.paidCount != null ? ' · ' + tw("اتدفع ", "paid ") + ei.paidCount + tw(" من ", " of ") + d.months + tw(" شهر", " months") : '') + '</div>';
+            + (ei.paidCount != null ? ' · ' + tw("اتدفع ", "paid ") + ei.paidCount + (d.months > 0 ? tw(" من ", " of ") + d.months : '') + tw(" شهر", " months") : '') + '</div>';
+          if(ei.start) c += '<div class="small">' + tw("بدأ في: ", "Started: ") + '<b>' + monthLabel(ei.start) + '</b>'
+            + (ei.sched && ei.sched !== ei.end ? ' · ' + tw("حسب البداية والمدة كان المفروض يخلص: ", "by start date and duration it should end: ") + monthLabel(ei.sched) : '') + '</div>';
         }
         c += barHtml(pct);
       }
@@ -2433,6 +2462,9 @@ function renderDebts(){
     + '<label>' + tw("المبلغ المتبقي دلوقتي:", "Amount remaining now:") + '</label><input id="f_debt_total" dir="ltr" inputmode="decimal" placeholder="5000">'
     + '<div id="f_debt_monthly_wrap"><label>' + tw("القسط الشهري:", "Monthly installment:") + '</label><input id="f_debt_monthly" dir="ltr" inputmode="decimal" placeholder="500">'
     + '<label>' + tw("مدة القسط بالشهور (مثال: 6 أو 12):", "Duration in months (e.g. 6 or 12):") + '</label><input id="f_debt_months" dir="ltr" inputmode="numeric" placeholder="12">'
+    + '<label>' + tw("تاريخ بداية القسط (اختياري):", "Installment start date (optional):") + '</label><input id="f_debt_start" type="date" dir="ltr">'
+    + '<label>' + tw("عدد الأقساط اللي اتدفعت قبل كده (اختياري):", "Installments already paid before (optional):") + '</label><input id="f_debt_paidbefore" dir="ltr" inputmode="numeric" placeholder="3">'
+    + '<p class="small">' + tw("لو كتبت تاريخ البداية والمدة، التطبيق يحسب لوحده كام قسط عدّى. ولو كتبت العدد بإيدك هيستخدمه هو. ده مجرد عدّ ومبيتسجلش كمصروف ومبيمسش الميزانية.", "With a start date and duration the app counts the installments already passed. If you type the number yourself, that is used instead. It is only a count: nothing is recorded as an expense and the budget is untouched.") + '</p>'
     + '<p class="small">' + tw("لو كتبت القسط والمدة وسيبت «المبلغ المتبقي» فاضي، التطبيق يحسبه (القسط × عدد الشهور). ولو القسط شغال بقاله شهور اكتب المتبقي دلوقتي.", "If you enter the installment and duration and leave \"Amount remaining\" empty, the app computes it (installment x months). If the plan is already running, enter what remains now.") + '</p></div>'
     + '<div id="f_debt_card_wrap" style="display:none"><label>' + tw("الحد الأدنى للدفع (اختياري):", "Minimum payment (optional):") + '</label><input id="f_debt_min" dir="ltr" inputmode="decimal" placeholder="300">'
     + '<label>' + tw("الفايدة السنوية % (اختياري):", "Annual interest % (optional):") + '</label><input id="f_debt_rate" dir="ltr" inputmode="decimal" placeholder="36"></div>'
@@ -2723,7 +2755,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 س", "Version 2026-12-06 S") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ع", "Version 2026-12-06 T") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4152,6 +4184,54 @@ if(location.search.indexOf("selftest") >= 0){
       state.lang = "ar";
       window.alert = oa; window.confirm = oc;
       reset(); render();
+    });
+
+    t("start date + already-paid count: no transactions, consistent with in-app payments", function(){
+      reset(); view = "debts"; render();
+      var oa = window.alert; window.alert = function(){};
+      var cur = currentMonth(), back3 = cur;
+      for(var i = 0; i < 3; i++) back3 = prevNext(back3)[0];
+      document.getElementById("f_debt_type").value = "inst";
+      document.getElementById("f_debt_name").value = "تلفزيون";
+      document.getElementById("f_debt_total").value = "";
+      document.getElementById("f_debt_monthly").value = "1000";
+      document.getElementById("f_debt_months").value = "10";
+      document.getElementById("f_debt_start").value = back3 + "-05";
+      var nt = state.transactions.length;
+      saveDebt();
+      var d = state.debts[0];
+      eq(d.paidBefore, 3); eq(d.total, 700000); eq(state.transactions.length, nt);
+      var e = debtEndInfo(d);
+      eq(e.left, 7); eq(e.paidCount, 3); eq(e.sched, (function(){ var m = back3; for(var j=1;j<10;j++) m = prevNext(m)[1]; return m; })());
+      eq(e.end, e.sched === e.end ? e.end : (function(){ var m = cur; for(var j=1;j<7;j++) m = prevNext(m)[1]; return m; })());
+      var t1 = addTransaction("expense", 100000, "التزامات", todayStr(), "تلفزيون", "fixed"); t1.debtId = d.id;
+      var e2 = debtEndInfo(d);
+      eq(e2.left, 6); eq(e2.paidCount, 4);
+      /* manual count, no start */
+      reset(); view = "debts"; render();
+      document.getElementById("f_debt_type").value = "borrowed";
+      document.getElementById("f_debt_name").value = "فلان";
+      document.getElementById("f_debt_total").value = "";
+      document.getElementById("f_debt_monthly").value = "500";
+      document.getElementById("f_debt_months").value = "6";
+      document.getElementById("f_debt_paidbefore").value = "2";
+      document.getElementById("f_debt_start").value = "";
+      saveDebt();
+      var d2 = state.debts[0];
+      eq(d2.paidBefore, 2); eq(d2.total, 200000); eq(debtEndInfo(d2).left, 4); eq(state.transactions.length, 0);
+      /* paid more than months rejected */
+      view = "debts"; render();
+      document.getElementById("f_debt_type").value = "inst";
+      document.getElementById("f_debt_name").value = "x";
+      document.getElementById("f_debt_monthly").value = "500";
+      document.getElementById("f_debt_months").value = "6";
+      document.getElementById("f_debt_paidbefore").value = "7";
+      saveDebt();
+      eq(state.debts.length, 1);
+      /* future start date: first installment not before start */
+      reset(); state.debts = [{id: 5, type: "inst", name: "f", total: 300000, monthly: 100000, months: 3, start: "2027-03-01", paidBefore: 0, interest: [], repayments: []}];
+      eq(debtEndInfo(state.debts[0], "2026-12-10").end, "2027-05");
+      window.alert = oa;
     });
 
     t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
