@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 أ</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ب</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2232,9 +2232,19 @@ function debtPaidSum(d, month){
   }
   return sum;
 }
+/* اللي بينقص من المتبقي: الدفعة كلها، إلا الأقساط اللي فيها فايدة فبتنقص بجزء الأصل بس (اتسجل على المعاملة وقت الدفع) */
+function debtPrincipalPaid(d){
+  if(d.type === "lent") return debtPaidSum(d);
+  var sum = 0;
+  state.transactions.forEach(function(t){
+    if(t.debtId !== d.id) return;
+    sum += (t.principalPart != null && t.ppFor === t.amount) ? t.principalPart : t.amount;
+  });
+  return sum;
+}
 function debtRemaining(d){
   var total = d.total + (d.type === "lent" ? 0 : debtInterestSum(d));
-  return Math.max(0, total - debtPaidSum(d));
+  return Math.max(0, total - debtPrincipalPaid(d));
 }
 /* المبلغ الشهري المتوقع: قسط ثابت = المبلغ الشهري، كارت = الحد الأدنى */
 function debtDue(d){ return d.type === "card" ? (d.minPay || 0) : (d.monthly || 0); }
@@ -2411,7 +2421,18 @@ function payDebt(id){
   catch(e){ __alertT(e.message); throw e; }
   if(amount > debtRemaining(d) && !(d.hasInt && d.monthly > 0 && amount <= d.monthly)){ __alertT(tw("المبلغ أكبر من المتبقي على الالتزام ده", "The amount is more than what remains on this item")); return; }
   var acct = document.getElementById("payacct_" + id).value;
+  var ppart = null;
+  if(d.hasInt && d.monthly > 0 && d.months > 0 && (d.type === "inst" || d.type === "borrowed")){
+    var remNow = debtRemaining(d), eiNow = debtEndInfo(d);
+    if(eiNow && eiNow.left > 0 && remNow > 0){
+      var ipart = Math.max(0, Math.round(d.monthly - remNow / eiNow.left));
+      ipart = Math.min(ipart, amount);
+      ppart = Math.min(remNow, amount - ipart);
+      if(eiNow.left === 1 && amount >= d.monthly) ppart = remNow;
+    }
+  }
   var t = addTransaction("expense", amount, "التزامات", todayStr(), d.name, "fixed");
+  if(ppart != null){ t.principalPart = ppart; t.ppFor = amount; }
   if(acct && acct !== "نقدي") t.bank = acct;
   t.debtId = d.id;
   persist(); render();
@@ -2896,7 +2917,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 أ", "Version 2026-12-06 AB") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ب", "Version 2026-12-06 AC") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4487,7 +4508,7 @@ if(location.search.indexOf("selftest") >= 0){
       state.debts[0].principal = 2000000;
       ii = debtIntInfo(state.debts[0], e);
       eq(Math.round(ii.planPart), 100000); eq(Math.round(ii.planInt), 52000); eq(ii.planTotalInt, 152000 * 20 - 2000000);
-      state.debts[0].total = 100000; view = "debts"; render();
+      state.debts[0].total = 100000; state.debts[0].months = 3; view = "debts"; render();
       var nt = state.transactions.length;
       document.getElementById("pay_3").value = "1520";
       payDebt(3);
@@ -4559,14 +4580,12 @@ if(location.search.indexOf("selftest") >= 0){
       view = "debts"; render();
       eq(state.transactions.length, nt);
       eq(!!document.getElementById("int_summary"), true);
-      /* دفع قسط فيه فايدة: المتبقي بينقص بالمبلغ كله (زي ما اتفقنا) فمعادلة القسط × الباقي - المتبقي مبتتغيرش بدفعة قسط كامل */
+      /* دفع قسط فيه فايدة: المتبقي بينقص بجزء الأصل بس، فالفايدة الباقية بتنقص بجزء الفايدة من القسط (100000 - 1000000/12 = 16667) */
       document.getElementById("pay_1").value = "1000"; payDebt(1);
       var q2 = debtInterestSummary();
       eq(debtEndInfo(state.debts[0]).left, 11);
-      eq(q2.inst, 100000 * 11 - 900000);
-      eq(q2.inst, q.inst);
-      /* لو الدفع أقل من القسط بيزيد، ولو الأعلى بينقص */
-      state.debts[0].total += 0;
+      eq(q2.inst, 100000 * 11 - 916667);
+      eq(q.inst - q2.inst, 16667);
       /* زودت فايدة على الكارت: الرقم يزيد */
       state.debts[1].interest.push({date: "2026-03-01", amount: 25000});
       var q3 = debtInterestSummary();
@@ -4579,6 +4598,52 @@ if(location.search.indexOf("selftest") >= 0){
       eq(debtInterestSummary().any, false);
       render();
       eq(!!document.getElementById("int_summary"), false);
+    });
+
+    t("includes-interest payment reduces remaining by principal part only; full payment is the expense", function(){
+      reset();
+      var cur = currentMonth();
+      state.debts = [{id: 1, type: "inst", name: "Test Q", total: 600000, monthly: 100000, months: 10, paidBefore: 2, norm: true, hasInt: true, interest: [], repayments: []},
+        {id: 2, type: "inst", name: "Test R", total: 600000, monthly: 100000, months: 10, paidBefore: 2, norm: true, interest: [], repayments: []}];
+      view = "debts"; render();
+      var before = debtInterestSummary();
+      eq(before.inst, 100000 * 8 - 600000);
+      eq(debtEndInfo(state.debts[0]).left, 8);
+      var nt = state.transactions.length;
+      document.getElementById("pay_1").value = "1000"; payDebt(1);
+      eq(state.transactions.length, nt + 1);
+      var tx = state.transactions[state.transactions.length - 1];
+      eq(tx.amount, 100000); eq(tx.principalPart, 75000);
+      eq(debtRemaining(state.debts[0]), 525000);
+      eq(debtEndInfo(state.debts[0]).left, 7);
+      var after = debtInterestSummary();
+      eq(after.inst, 100000 * 7 - 525000);
+      eq(before.inst - after.inst, 25000);
+      /* الميزانية: المصروف الكامل مرة واحدة */
+      eq(debtPaidSum(state.debts[0], cur), 100000);
+      /* من غير فايدة: ينقص بالكامل زي الأول */
+      document.getElementById("pay_2").value = "1000"; payDebt(2);
+      eq(debtRemaining(state.debts[1]), 500000);
+      /* مسح المعاملة بيرجّع المتبقي */
+      state.transactions.splice(state.transactions.indexOf(tx), 1);
+      eq(debtRemaining(state.debts[0]), 600000);
+      /* آخر قسط بيصفّر */
+      reset();
+      state.debts = [{id: 3, type: "inst", name: "Test S", total: 100000, monthly: 120000, months: 4, paidBefore: 3, norm: true, hasInt: true, interest: [], repayments: []}];
+      view = "debts"; render();
+      eq(debtEndInfo(state.debts[0]).left, 1);
+      document.getElementById("pay_3").value = "1200"; payDebt(3);
+      eq(debtRemaining(state.debts[0]), 0);
+      /* البيانات القديمة (من غير principalPart) بتتحسب بالمبلغ كله */
+      reset();
+      state.debts = [{id: 4, type: "inst", name: "Test T", total: 600000, monthly: 100000, months: 10, paidBefore: 2, norm: true, hasInt: true, interest: [], repayments: []}];
+      var old = addTransaction("expense", 100000, "التزامات", todayStr(), "x", "fixed"); old.debtId = 4;
+      eq(debtRemaining(state.debts[0]), 500000);
+      /* لو المبلغ اتعدّل بعدين، المبلغ الجديد كله بينقص */
+      var nw = addTransaction("expense", 100000, "التزامات", todayStr(), "y", "fixed"); nw.debtId = 4; nw.principalPart = 75000; nw.ppFor = 100000;
+      eq(debtRemaining(state.debts[0]), 425000);
+      nw.amount = 90000;
+      eq(debtRemaining(state.debts[0]), 410000);
     });
 
     t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
