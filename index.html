@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ق</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ك</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2244,20 +2244,21 @@ function debtEndInfo(d, todayIso){
   var rem = debtRemaining(d);
   var today = todayIso || todayStr(), cur = today.slice(0,7);
   if(rem <= 0) return {left: 0, end: null, done: true};
-  var left = Math.ceil(rem / d.monthly);
+  /* عدد الأقساط المدفوعة بييجي من: اللي اتكتب/اتحسب من تاريخ البداية + دفعات التطبيق بس، مش من المتبقي */
+  var paidIn = Math.floor(debtPaidSum(d) / d.monthly + 1e-9);
+  var k = (d.months > 0 || d.paidBefore > 0) ? (d.paidBefore || 0) + paidIn : null;
+  if(k != null && d.months > 0) k = Math.min(d.months, k);
+  var left = d.months > 0 ? Math.max(0, d.months - k) : Math.ceil(rem / d.monthly);
   var first = (debtPaidSum(d, cur) >= d.monthly || d.curPaid === cur) ? prevNext(cur)[1] : cur;
   var sm = d.start ? d.start.slice(0,7) : "";
   if(sm && sm > first) first = sm;   /* القسط لسه ماابتداش */
-  var end = first;
+  var end = left > 0 ? first : null;
   for(var i = 1; i < left && i < 600; i++) end = prevNext(end)[1];
-  var k = d.months > 0 ? Math.max(0, d.months - left) : null;
-  if(k == null && d.paidBefore > 0){
-    var np = 0; state.transactions.forEach(function(t){ if(t.debtId === d.id) np++; });
-    k = d.paidBefore + np;
-  }
+  /* لو المتبقي مش بيساوي القسط × الأقساط الباقية، نقول كده بوضوح من غير ما نغير أي رقم */
+  var mismatch = (d.months > 0 && Math.abs(rem - d.monthly * left) > d.monthly / 2) ? {rem: rem, expected: d.monthly * left} : null;
   var sched = null;
   if(sm && d.months > 0){ sched = sm; for(var j = 1; j < d.months && j < 600; j++) sched = prevNext(sched)[1]; }
-  return {left: left, end: end, done: false, paidCount: k, start: sm || null, sched: sched};
+  return {left: left, end: end, done: false, paidCount: k, start: sm || null, sched: sched, mismatch: mismatch};
 }
 function monthsBetween(a, b){ /* عدد الشهور من a لحد b (a قبل b = موجب) */
   return (parseInt(b.slice(0,4),10) - parseInt(a.slice(0,4),10)) * 12 + (parseInt(b.slice(5,7),10) - parseInt(a.slice(5,7),10));
@@ -2452,9 +2453,10 @@ function renderDebts(){
         if(d.months > 0 && ei && ei.paidCount != null) pct = Math.min(100, Math.round(ei.paidCount / d.months * 1000) / 10);
         c += '<div class="small">' + (rem > 0 ? tw("باقي ", "") + ei.left + tw(" قسط (شهر) على الانتهاء", " installments (months) left") : tw("القسط خلص", "Installment finished")) + ' · ' + pct + '%</div>';
         if(rem > 0){
-          c += '<div class="small">' + tw("بينتهي في: ", "Ends: ") + '<b>' + monthLabel(ei.end) + '</b>'
+          c += '<div class="small">' + (ei.end ? tw("بينتهي في: ", "Ends: ") + '<b>' + monthLabel(ei.end) + '</b>' : tw("كل الأقساط اتعدّت", "All installments counted"))
             + (ei.paidCount != null ? ' · ' + tw("اتدفع ", "paid ") + ei.paidCount + (d.months > 0 ? tw(" من ", " of ") + d.months : '') + tw(" شهر", " months") : '') + '</div>';
           if(d.curPaid === month) c += '<div class="small">' + tw("قسط الشهر ده اتحسب إنه اتدفع قبل التطبيق", "This month's installment counted as paid before the app") + '</div>';
+          if(ei.mismatch) c += '<div class="small" style="color:#b45309">' + tw("تنبيه: المتبقي (" + fmt(ei.mismatch.rem) + ") مش بيساوي القسط × الأقساط الباقية (" + fmt(ei.mismatch.expected) + "). راجع المبلغ أو القسط أو المدة. ماغيرتش أي رقم.", "Note: remaining (" + fmt(ei.mismatch.rem) + ") does not equal installment x installments left (" + fmt(ei.mismatch.expected) + "). Check the amount, installment or duration. No number was changed.") + '</div>';
           if(ei.start) c += '<div class="small">' + tw("بدأ في: ", "Started: ") + '<b>' + monthLabel(ei.start) + '</b>'
             + (ei.sched && ei.sched !== ei.end ? ' · ' + tw("حسب البداية والمدة كان المفروض يخلص: ", "by start date and duration it should end: ") + monthLabel(ei.sched) : '') + '</div>';
         }
@@ -2792,7 +2794,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ق", "Version 2026-12-06 W") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ك", "Version 2026-12-06 X") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4340,6 +4342,29 @@ if(location.search.indexOf("selftest") >= 0){
       state.debts = [{id: 8, type: "inst", name: "Test E", total: 125000 * 3, monthly: 125000, months: 8, start: st + "-01", paidBefore: 5, curPaid: cur, norm: true, interest: [], repayments: []}];
       render();
       eq(state.debts[0].paidBefore, 5); eq(state.debts[0].total, 125000 * 3);
+    });
+
+    t("paid count never derived from remaining; mismatch shown, numbers untouched", function(){
+      reset();
+      var cur = currentMonth(), st = prevNext(cur)[0];
+      state.debts = [{id: 3, type: "inst", name: "Test F", total: 600000, monthly: 100000, months: 10, start: st + "-01", paidBefore: 2, curPaid: cur, norm: true, interest: [], repayments: []}];
+      view = "debts"; render();
+      var d = state.debts[0], e = debtEndInfo(d);
+      eq(e.paidCount, 2); eq(e.left, 8);
+      var endExp = cur; for(var j = 0; j < 8; j++) endExp = prevNext(endExp)[1];
+      eq(e.end, endExp); eq(e.sched, endExp);
+      eq(e.mismatch.rem, 600000); eq(e.mismatch.expected, 800000);
+      eq(d.total, 600000); eq(d.paidBefore, 2);
+      var t1 = addTransaction("expense", 100000, "التزامات", todayStr(), "x", "fixed"); t1.debtId = d.id;
+      var e2 = debtEndInfo(d);
+      eq(e2.paidCount, 3); eq(e2.left, 7);
+      /* دفعة جزئية ما تتعدّش قسط */
+      var t2 = addTransaction("expense", 30000, "التزامات", todayStr(), "x", "fixed"); t2.debtId = d.id;
+      eq(debtEndInfo(d).paidCount, 3);
+      /* متبقي متوافق: مفيش تنبيه */
+      reset();
+      state.debts = [{id: 4, type: "inst", name: "Test G", total: 800000, monthly: 100000, months: 10, start: st + "-01", paidBefore: 2, curPaid: cur, norm: true, interest: [], repayments: []}];
+      eq(debtEndInfo(state.debts[0]).mismatch, null);
     });
 
     t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
