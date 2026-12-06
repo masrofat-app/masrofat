@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ه</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 و</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1184,17 +1184,25 @@ function rcPickDate(txt, todayISO){
 function rcPickAmount(lines){
   var best = null, freq = {};
   for(var i = 0; i < lines.length; i++){
-    var L = lines[i], Lc = L.toLowerCase(), nums = rcAmounts(L);
-    if(!nums.length) continue;
-    var score = 0, k;
+    var L = lines[i], Lc = L.toLowerCase(), nums = rcAmounts(L), k;
+    var score = 0;
     for(k = 0; k < RC_POS.length; k++) if(Lc.indexOf(RC_POS[k][0]) >= 0) score += RC_POS[k][1];
     for(k = 0; k < RC_NEG.length; k++) if(Lc.indexOf(RC_NEG[k][0]) >= 0) score += RC_NEG[k][1];
     for(k = 0; k < nums.length; k++){
       var key = nums[k].v.toFixed(2);
       freq[key] = (freq[key] || 0) + 1;
     }
+    if(!nums.length && score > 0){
+      /* المبلغ ممكن ينزل في السطر اللي بعده لو الأعمدة بعيدة عن بعض */
+      for(var j = i + 1; j < Math.min(lines.length, i + 3); j++){
+        var nx = rcAmounts(lines[j]);
+        if(nx.length){ nums = nx; score -= 2; break; }
+      }
+    }
+    if(!nums.length) continue;
     if(score > 0){
-      var cand = { v: nums[nums.length - 1].v, score: score, line: L };
+      var last = nums[nums.length - 1];
+      var cand = { v: last.v, score: score + (/[.,]\d{2}$/.test(last.tok) ? 1 : 0), line: L };
       if(!best || cand.score > best.score) best = cand;
     }
   }
@@ -1272,7 +1280,11 @@ function rcGetWorker(onProg){
     langPath: RC_VENDOR,
     cacheMethod: 'none',
     logger: function(m){ if(onProg && m && typeof m.progress === 'number') onProg(m); }
-  }).then(function(w){ rcWorker = w; return w; });
+  }).then(function(w){
+    rcWorker = w;
+    try{ return w.setParameters({tessedit_pageseg_mode: '6', preserve_interword_spaces: '1'}).then(function(){ return w; }); }
+    catch(e){ return w; }
+  });
 }
 function rcStopWorker(){
   if(rcWorkerTimer) { clearTimeout(rcWorkerTimer); rcWorkerTimer = null; }
@@ -3210,7 +3222,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ه", "Version 2026-12-06 AF") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 و", "Version 2026-12-06 AG") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4928,6 +4940,10 @@ if(location.search.indexOf("selftest") >= 0){
       eq(document.getElementById("f_date").value, "2026-12-06");
       eq(document.getElementById("f_note").value, "محل تجريبي");
       eq(document.getElementById("f_bank").value, "كارت T");
+    });
+    t("receipt scan: total found on the next line when the columns are far apart", function(){
+      var raw = "محل تجريبي\nاسم الصنف الكمية السعر\nالاجمالي\n247.50\nالمدفوع فيزا\n247.50";
+      eq(rcParseReceipt(raw, "2026-12-06").amount, 247.5);
     });
     t("red card: total = remaining + interest once, percent of that total", function(){
       reset();
