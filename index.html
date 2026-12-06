@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ي</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 أ</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2291,24 +2291,30 @@ function debtIntInfo(d, ei){
   }
   return r;
 }
-/* ملخص الفايدة على كل الالتزامات (عرض بس) */
+/* الفايدة اللي لسه عليك (عرض بس): الأقساط اللي فيها فايدة = القسط × الأقساط الباقية - المتبقي (بتنقص مع كل دفعة)،
+   والكروت = الفايدة اللي اتضافت ناقص الدفعات (بنعتبر الدفعات بتسدد الفايدة الأول)، بحد أقصى متبقي الكارت */
 function debtInterestSummary(){
-  var r = {planTotal: 0, planCount: 0, noPrincipal: 0, left: 0, leftCount: 0, cardAdded: 0, cardCount: 0};
+  var r = {inst: 0, instCount: 0, card: 0, cardCount: 0, remaining: 0};
   (state.debts || []).forEach(function(d){
+    if(d.type === "lent") return;
+    r.remaining += debtRemaining(d);
     if(d.type === "card"){
-      var a = debtInterestSum(d);
-      if(a > 0){ r.cardAdded += a; r.cardCount++; }
+      var isum = debtInterestSum(d);
+      if(isum > 0){
+        var c = Math.max(0, Math.min(debtRemaining(d), isum - debtPaidSum(d)));
+        r.card += c; r.cardCount++;
+      }
       return;
     }
-    if(d.type === "lent" || !d.hasInt) return;
-    var ei = debtEndInfo(d), ii = debtIntInfo(d, ei);
-    if(d.principal > 0 && d.months > 0 && d.monthly > 0){
-      var t = d.monthly * d.months - d.principal;
-      if(t > 0){ r.planTotal += t; r.planCount++; }
-    } else r.noPrincipal++;
-    if(ii && ii.remTotalInt > 0){ r.left += ii.remTotalInt; r.leftCount++; }
+    if(!d.hasInt) return;
+    var ii = debtIntInfo(d, debtEndInfo(d));
+    if(ii && ii.remTotalInt > 0){ r.inst += ii.remTotalInt; r.instCount++; }
   });
-  r.any = r.planCount > 0 || r.leftCount > 0 || r.cardCount > 0;
+  r.total = r.inst + r.card;
+  /* الكروت فايدتها جوه المتبقي أصلاً، فبنضيف فايدة الأقساط بس للأساس */
+  r.base = r.remaining + r.inst;
+  r.pct = r.base > 0 ? r.total / r.base * 100 : 0;
+  r.any = r.total > 0;
   return r;
 }
 function toggleDebtInt(id){
@@ -2493,16 +2499,19 @@ function renderDebts(){
   h += '<div class="cards">'
     + '<div class="card expense">' + tw("عليك (المتبقي)", "You owe (remaining)") + '<div class="num">' + fmt(oweTotal) + '</div>'
     + '<div class="sub">' + tw("دفعات الشهر ده: مدفوع ", "This month's payments: paid ") + fmt(paidMonth) + tw(" من ", " of ") + fmt(dueMonth)
-    + (intTotal > 0 ? ' · ' + tw("فوايد اتضافت: ", "interest added: ") + fmt(intTotal) : '') + '</div></div>'
+    + (intTotal > 0 ? ' · ' + tw("فوايد اتضافت: ", "interest added: ") + fmt(intTotal) : '') + '</div>'
+    + (function(){
+      var q = debtInterestSummary();
+      if(!q.any) return '';
+      return '<div class="sub"><b>' + tw("منها فوايد " + pct1(q.pct) + "%", "Of which interest " + pct1(q.pct) + "%") + '</b> · ' + tw("إجمالي اللي عليك بالفايدة: ", "Total owed including interest: ") + fmt(q.base) + '</div>';
+    })() + '</div>'
     + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div>'
     + (function(){
       var q = debtInterestSummary();
       if(!q.any) return '';
-      return '<div class="card" id="int_summary" style="background:#b45309;color:#fff">' + tw("الفايدة اللي بتدفعها (للعرض بس)", "Interest you are paying (display only)")
-        + (q.planCount ? '<div class="sub">' + tw("إجمالي الفايدة على الأقساط كلها (حسب أصل القسط الأصلي، " + q.planCount + " قسط): ", "Total interest over the whole plans (by original principal, " + q.planCount + " installment(s)): ") + '<b>' + fmt(q.planTotal) + '</b></div>' : '')
-        + (q.leftCount ? '<div class="sub">' + tw("الفايدة اللي لسه في الأقساط الباقية (حسب المتبقي، " + q.leftCount + " قسط): ", "Interest still left in the remaining installments (by remaining principal, " + q.leftCount + " installment(s)): ") + '<b>' + fmt(q.left) + '</b></div>' : '')
-        + (q.cardCount ? '<div class="sub">' + tw("فوايد الكروت اللي اتضافت لحد دلوقتي (" + q.cardCount + " كارت): ", "Card interest added so far (" + q.cardCount + " card(s)): ") + '<b>' + fmt(q.cardAdded) + '</b></div>' : '')
-        + (q.noPrincipal ? '<div class="sub">' + tw(q.noPrincipal + " قسط فيه فايدة من غير أصل أصلي: مش داخل في الرقم الأول.", q.noPrincipal + " installment(s) with interest but no original principal: not in the first figure.") + '</div>' : '')
+      return '<div class="card" id="int_summary" style="background:#b45309;color:#fff">' + tw("الفايدة اللي لسه عليك", "Interest you still owe") + '<div class="num">' + fmt(q.total) + '</div>'
+        + '<div class="sub">' + tw("فايدة الأقساط الباقية (القسط × الأقساط الباقية - المتبقي) + فايدة الكروت اللي لسه عليك. بتزيد لما تدوس «زودت فايدة». للعرض بس.", "Interest in the installments left (installment x installments left - remaining) plus card interest you still owe. Goes up when you add card interest. Display only.") + '</div>'
+        + (q.cardCount ? '<div class="sub">' + tw("الكروت: بنحسب إن الدفعات بتسدد الفايدة الأول.", "Cards: payments are assumed to clear interest first.") + '</div>' : '')
         + '</div>';
     })() + '</div>';
   var rep = monthReport(month);
@@ -2887,7 +2896,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ي", "Version 2026-12-06 AA") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 أ", "Version 2026-12-06 AB") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4533,25 +4542,39 @@ if(location.search.indexOf("selftest") >= 0){
       eq(document.body.innerHTML.indexOf("%") >= 0, true);
     });
 
-    t("interest summary card: plan total, left, card interest, display only", function(){
+    t("interest left: one number, drops on payment, rises on card interest, percent of owed", function(){
       reset();
-      var cur = currentMonth();
       state.debts = [
-        {id: 1, type: "inst", name: "Test L", total: 1000000, monthly: 100000, months: 12, start: cur + "-01", paidBefore: 0, norm: true, hasInt: true, principal: 1000000, interest: [], repayments: []},
-        {id: 2, type: "inst", name: "Test M", total: 500000, monthly: 60000, months: 10, paidBefore: 0, norm: true, hasInt: true, interest: [], repayments: []},
+        {id: 1, type: "inst", name: "Test L", total: 1000000, monthly: 100000, months: 12, paidBefore: 0, norm: true, hasInt: true, interest: [], repayments: []},
         {id: 3, type: "card", name: "Test N", total: 800000, minPay: 0, rate: 0, months: 0, interest: [{date: "2026-01-01", amount: 30000}, {date: "2026-02-01", amount: 20000}], repayments: []},
         {id: 4, type: "inst", name: "Test O", total: 300000, monthly: 100000, months: 3, paidBefore: 0, norm: true, interest: [], repayments: []}
       ];
       var q = debtInterestSummary();
-      eq(q.planTotal, 200000); eq(q.planCount, 1);
-      eq(q.noPrincipal, 1);
-      eq(q.cardAdded, 50000); eq(q.cardCount, 1);
-      /* المتبقي: Test L = 100000*12-1000000 = 200000 ، Test M = 60000*10-500000 = 100000 */
-      eq(q.left, 300000); eq(q.leftCount, 2);
+      /* قسط L: 100000*12 - 1000000 = 200000 فايدة؛ كارت: 50000 فايدة اتضافت */
+      eq(q.inst, 200000); eq(q.card, 50000); eq(q.total, 250000);
+      /* المتبقي: 1000000 + (800000+50000) + 300000 = 2150000 ؛ الأساس = المتبقي + فايدة الأقساط */
+      eq(q.remaining, 2150000); eq(q.base, 2350000);
+      eq(Math.abs(q.pct - 250000 / 2350000 * 100) < 1e-9, true);
       var nt = state.transactions.length;
       view = "debts"; render();
       eq(state.transactions.length, nt);
       eq(!!document.getElementById("int_summary"), true);
+      /* دفع قسط فيه فايدة: المتبقي بينقص بالمبلغ كله (زي ما اتفقنا) فمعادلة القسط × الباقي - المتبقي مبتتغيرش بدفعة قسط كامل */
+      document.getElementById("pay_1").value = "1000"; payDebt(1);
+      var q2 = debtInterestSummary();
+      eq(debtEndInfo(state.debts[0]).left, 11);
+      eq(q2.inst, 100000 * 11 - 900000);
+      eq(q2.inst, q.inst);
+      /* لو الدفع أقل من القسط بيزيد، ولو الأعلى بينقص */
+      state.debts[0].total += 0;
+      /* زودت فايدة على الكارت: الرقم يزيد */
+      state.debts[1].interest.push({date: "2026-03-01", amount: 25000});
+      var q3 = debtInterestSummary();
+      eq(q3.card, 75000); eq(q3.total, q2.inst + 75000);
+      /* دفعة على الكارت بتسدد من الفايدة الأول وتنقص الرقم */
+      var t1 = addTransaction("expense", 40000, "التزامات", todayStr(), "x", "fixed"); t1.debtId = 3;
+      eq(debtInterestSummary().card, 35000);
+      /* مفيش فايدة: مفيش كارت */
       state.debts = [{id: 5, type: "inst", name: "Test P", total: 300000, monthly: 100000, months: 3, paidBefore: 0, norm: true, interest: [], repayments: []}];
       eq(debtInterestSummary().any, false);
       render();
