@@ -66,7 +66,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-05 ص</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ع</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -108,13 +108,13 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 /* ==================== التخزين ==================== */
 
 var KEY = "masrofat_v1";
-var DEFAULT_EXPENSE = ["أكل ومشروبات","مواصلات","سكن","فواتير","صحة","تسوق","ترفيه","تعليم","التزامات","ادخار","أخرى"];
+var DEFAULT_EXPENSE = ["أكل ومشروبات","مواصلات","سكن","فواتير","صحة","تسوق","ترفيه","تعليم","التزامات","دخان","ادخار","أخرى"];
 var DEFAULT_INCOME = ["راتب","دخل إضافي","هدية","أخرى"];
 var TYPE_LABELS = {income:"دخل", expense:"مصروف"};
 function typeLabel(t){ return t && t.type === "transfer" ? tw("تحويل", "Transfer") : TYPE_LABELS[t.type]; }
 var NATURE_LABELS = {fixed:"ثابت", variable:"متغير"};
 var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"ادخار"};
-var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","أخرى":"wants","ادخار":"savings"};
+var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings"};
 
 function defaultState(){
   return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
@@ -144,6 +144,12 @@ function migrate(){
   });
   if(!state.groups){ state.groups = Object.assign({}, DEFAULT_GROUPS); changed = true; }
   if(state.categories.expense.indexOf("ادخار") < 0){ state.categories.expense.push("ادخار"); changed = true; }
+  if(state.categories.expense.indexOf("دخان") < 0){
+    var oi = state.categories.expense.indexOf("أخرى");
+    if(oi < 0) state.categories.expense.push("دخان"); else state.categories.expense.splice(oi, 0, "دخان");
+    changed = true;
+  }
+  if(!state.groups["دخان"]){ state.groups["دخان"] = "wants"; changed = true; }
   if(changed) persist();
 }
 migrate();
@@ -384,6 +390,7 @@ var EN_DICT = {
 "راتب": "Salary",
 "هدية": "Gift",
 "أخرى": "Other",
+"دخان": "Cigarettes",
 "مصروف": "Expense",
 "دخل": "Income",
 "مصروف ": "Expense ",
@@ -1180,9 +1187,41 @@ function renderBudgets(){
     h += '<div style="margin-bottom:6px"><label style="display:inline-block;min-width:110px">' + esc(n) + '</label> '
       + '<select style="width:auto" data-cat="' + esc(n) + '" onchange="setGroup(this)">'
       + ["needs","wants","savings"].map(function(k){ return '<option value="' + k + '"' + (g === k ? ' selected' : '') + '>' + GROUP_LABELS[k] + '</option>'; }).join('')
-      + '</select></div>';
+      + '</select>'
+      + (isCustomCat(n) && !catUsed(n) ? ' <button type="button" class="link danger" data-cat="' + esc(n) + '" onclick="delCategory(this)">' + tw("حذف", "Delete") + '</button>' : '')
+      + '</div>';
   });
+  h += '<h3>' + tw("إضافة فئة جديدة", "Add a new category") + '</h3>'
+    + '<label>' + tw("اسم الفئة:", "Category name:") + '</label><input id="f_newcat" placeholder="' + tw("مثال: قهوة", "e.g. Coffee") + '">'
+    + '<label>' + tw("تدخل في أنهي جزء من 50/30/20؟", "Which part of 50/30/20?") + '</label><select id="f_newcat_group">'
+    + '<option value="needs">' + tw("احتياجات", "Needs") + '</option><option value="wants" selected>' + tw("رغبات", "Wants") + '</option><option value="savings">' + tw("ادخار", "Savings") + '</option></select>'
+    + '<p><button class="main" onclick="addCategory()">' + tw("إضافة الفئة", "Add category") + '</button></p>'
+    + '<p class="small">' + tw("تقدر تمسح بس الفئة اللي إنت ضفتها ومفيش عليها معاملات. الفئات الجاهزة والفئات المستخدمة مش بتتمسح.", "You can delete only categories you added that have no transactions. Built-in and used categories cannot be deleted.") + '</p>';
   return h;
+}
+
+function isCustomCat(n){ return DEFAULT_EXPENSE.indexOf(n) < 0; }
+function catUsed(n){
+  for(var i=0;i<state.transactions.length;i++) if(state.transactions[i].category === n) return true;
+  return (state.recurring || []).some(function(r){ return r.category === n; });
+}
+function addCategory(){
+  var name = document.getElementById("f_newcat").value.trim();
+  var g = document.getElementById("f_newcat_group").value;
+  if(!name){ __alertT(tw("اكتب اسم الفئة", "Enter the category name")); return; }
+  if(state.categories.expense.indexOf(name) >= 0){ __alertT(tw("الفئة دي موجودة بالفعل", "This category already exists")); return; }
+  getOrCreateCategory(name, "expense");
+  state.groups[name] = g;
+  persist(); render();
+}
+function delCategory(btn){
+  var n = btn.getAttribute("data-cat");
+  if(!isCustomCat(n) || catUsed(n)) return;
+  if(!__confirmT(tw("متأكد تمسح الفئة دي؟", "Delete this category?"))) return;
+  state.categories.expense = state.categories.expense.filter(function(c){ return c !== n; });
+  delete state.groups[n];
+  Object.keys(state.budgets || {}).forEach(function(m){ delete state.budgets[m][n]; });
+  persist(); render();
 }
 
 function setGroup(sel){
@@ -2373,7 +2412,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-05 ص", "Version 2026-12-05 K") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ع", "Version 2026-12-06 L") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -2582,7 +2621,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(openingBalance("2027-01"), 200000);
     });
     t("version stamp + opening editor always visible", function(){
-      eq(document.getElementById("verstamp").textContent.indexOf("2026-12-05") >= 0, true);
+      eq(document.getElementById("verstamp").textContent.indexOf("2026-12-06") >= 0, true);
       reset();
       homeMonth = "2026-12";
       var h = renderBankBreakdown();
@@ -3402,7 +3441,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(typeof __checkUpdate, "function");
       reset(); view = "home"; render();
       var vs = document.getElementById("verstamp");
-      eq(vs.textContent.indexOf("2026-12-05") >= 0, true);
+      eq(vs.textContent.indexOf("2026-12-06") >= 0, true);
       eq(vs.textContent.indexOf("دوس للتحديث") >= 0, true);
       reset(); render();
     });
@@ -3570,6 +3609,37 @@ if(location.search.indexOf("selftest") >= 0){
       eq(document.getElementById("app").innerHTML.indexOf("تحويل بين الحسابات") >= 0, true);
       state.lang = "en"; render();
       eq(document.getElementById("app").innerHTML.indexOf("Transfer between accounts") >= 0, true);
+      state.lang = "ar"; reset(); render();
+    });
+
+    t("smoking category everywhere + custom category add/delete", function(){
+      reset();
+      eq(state.categories.expense.indexOf("دخان") >= 0, true);
+      eq(state.groups["دخان"], "wants");
+      addTransaction("expense", 9000, "دخان", "2026-12-06", "سجاير", "variable");
+      eq(monthReport("2026-12").categories[0].name, "دخان");
+      eq(groupReport("2026-12").sums.wants, 9000);
+      eq(groupReport("2026-12").sums.needs, 0);
+      setBudget("دخان", "2026-12", 50000);
+      eq(monthReport("2026-12").categories[0].budget, 50000);
+      eq(buildCsv("2026-12").indexOf("دخان") >= 0, true);
+      eq(exportData().indexOf("دخان") >= 0, true);
+      /* old data without the category gets it on migrate */
+      view = "budgets"; render();
+      document.getElementById("f_newcat").value = "قهوة";
+      document.getElementById("f_newcat_group").value = "needs";
+      addCategory();
+      eq(state.groups["قهوة"], "needs");
+      eq(state.categories.expense.indexOf("قهوة") >= 0, true);
+      var oc = window.confirm; window.confirm = function(){ return true; };
+      var b = document.createElement("button"); b.setAttribute("data-cat", "دخان");
+      delCategory(b);
+      eq(state.categories.expense.indexOf("دخان") >= 0, true);
+      b.setAttribute("data-cat", "قهوة"); delCategory(b);
+      window.confirm = oc;
+      eq(state.categories.expense.indexOf("قهوة") < 0, true);
+      state.lang = "en"; view = "add"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("Cigarettes") >= 0, true);
       state.lang = "ar"; reset(); render();
     });
 
