@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ك</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ه</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2255,10 +2255,35 @@ function debtEndInfo(d, todayIso){
   var end = left > 0 ? first : null;
   for(var i = 1; i < left && i < 600; i++) end = prevNext(end)[1];
   /* لو المتبقي مش بيساوي القسط × الأقساط الباقية، نقول كده بوضوح من غير ما نغير أي رقم */
-  var mismatch = (d.months > 0 && Math.abs(rem - d.monthly * left) > d.monthly / 2) ? {rem: rem, expected: d.monthly * left} : null;
+  var mismatch = (!d.hasInt && d.months > 0 && Math.abs(rem - d.monthly * left) > d.monthly / 2) ? {rem: rem, expected: d.monthly * left} : null;
   var sched = null;
   if(sm && d.months > 0){ sched = sm; for(var j = 1; j < d.months && j < 600; j++) sched = prevNext(sched)[1]; }
   return {left: left, end: end, done: false, paidCount: k, start: sm || null, sched: sched, mismatch: mismatch};
+}
+/* القسط فيه فايدة: عرض بس. لو فيه أصل القسط الأصلي نقسمه على المدة، وإلا نقسم المتبقي (الأصل) على الأقساط الباقية */
+function debtIntInfo(d, ei){
+  if(!d.hasInt || !(d.monthly > 0) || !ei || !(ei.left > 0)) return null;
+  var rem = debtRemaining(d);
+  var r = {remPart: Math.round(rem / ei.left), left: ei.left, rem: rem};
+  r.remInt = d.monthly - r.remPart;
+  r.remTotalInt = d.monthly * ei.left - rem;
+  if(d.principal > 0 && d.months > 0){
+    r.p0 = d.principal;
+    r.planPart = Math.round(d.principal / d.months);
+    r.planInt = d.monthly - r.planPart;
+    r.planTotalInt = d.monthly * d.months - d.principal;
+  }
+  return r;
+}
+function toggleDebtInt(id){
+  var d = debtById(id); if(!d) return;
+  d.hasInt = !d.hasInt; persist(); render();
+}
+function setDebtPrincipal(id){
+  var d = debtById(id); if(!d) return;
+  var v = document.getElementById("princ_" + id).value.trim(), a = 0;
+  if(v){ try{ a = parseAmount(v); }catch(e){ __alertT(e.message); return; } }
+  d.principal = a; persist(); render();
 }
 function monthsBetween(a, b){ /* عدد الشهور من a لحد b (a قبل b = موجب) */
   return (parseInt(b.slice(0,4),10) - parseInt(a.slice(0,4),10)) * 12 + (parseInt(b.slice(5,7),10) - parseInt(a.slice(5,7),10));
@@ -2276,7 +2301,7 @@ function saveDebt(){
   var ty = document.getElementById("f_debt_type").value;
   var name = document.getElementById("f_debt_name").value.trim();
   if(!name){ __alertT(tw("اكتب الاسم", "Enter a name")); return; }
-  var total, monthly = 0, minPay = 0, rate = 0, months = 0, paidBefore = 0, start = "", curPaid = "";
+  var total, monthly = 0, minPay = 0, rate = 0, months = 0, paidBefore = 0, start = "", curPaid = "", hasInt = false, principalV = 0;
   try{
     var totalStr = document.getElementById("f_debt_total").value.trim();
     if(ty === "inst" || ty === "borrowed"){
@@ -2301,6 +2326,10 @@ function saveDebt(){
           paidBefore = Math.max(0, Math.min(months, paidBefore));
         }
       }
+      var hiEl = document.getElementById("f_debt_hasint");
+      hasInt = !!(hiEl && hiEl.checked);
+      var prv = document.getElementById("f_debt_principal").value.trim();
+      if(prv) principalV = parseAmount(prv);
       var cpEl = document.getElementById("f_debt_curpaid");
       if(cpEl && cpEl.checked){
         curPaid = currentMonth();
@@ -2329,7 +2358,7 @@ function saveDebt(){
     }
   }catch(e){ __alertT(e.message); throw e; }
   if(["card","inst","lent","borrowed"].indexOf(ty) < 0) ty = "card";
-  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, start: start, paidBefore: paidBefore, curPaid: curPaid, norm: true, interest: [], repayments: []});
+  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, hasInt: hasInt, principal: principalV, start: start, paidBefore: paidBefore, curPaid: curPaid, norm: true, interest: [], repayments: []});
   persist(); render();
 }
 function payDebt(id){
@@ -2338,7 +2367,7 @@ function payDebt(id){
   var amount;
   try{ amount = parseAmount(document.getElementById("pay_" + id).value); }
   catch(e){ __alertT(e.message); throw e; }
-  if(amount > debtRemaining(d)){ __alertT(tw("المبلغ أكبر من المتبقي على الالتزام ده", "The amount is more than what remains on this item")); return; }
+  if(amount > debtRemaining(d) && !(d.hasInt && d.monthly > 0 && amount <= d.monthly)){ __alertT(tw("المبلغ أكبر من المتبقي على الالتزام ده", "The amount is more than what remains on this item")); return; }
   var acct = document.getElementById("payacct_" + id).value;
   var t = addTransaction("expense", amount, "التزامات", todayStr(), d.name, "fixed");
   if(acct && acct !== "نقدي") t.bank = acct;
@@ -2457,11 +2486,25 @@ function renderDebts(){
             + (ei.paidCount != null ? ' · ' + tw("اتدفع ", "paid ") + ei.paidCount + (d.months > 0 ? tw(" من ", " of ") + d.months : '') + tw(" شهر", " months") : '') + '</div>';
           if(d.curPaid === month) c += '<div class="small">' + tw("قسط الشهر ده اتحسب إنه اتدفع قبل التطبيق", "This month's installment counted as paid before the app") + '</div>';
           if(ei.mismatch) c += '<div class="small" style="color:#b45309">' + tw("تنبيه: المتبقي (" + fmt(ei.mismatch.rem) + ") مش بيساوي القسط × الأقساط الباقية (" + fmt(ei.mismatch.expected) + "). راجع المبلغ أو القسط أو المدة. ماغيرتش أي رقم.", "Note: remaining (" + fmt(ei.mismatch.rem) + ") does not equal installment x installments left (" + fmt(ei.mismatch.expected) + "). Check the amount, installment or duration. No number was changed.") + '</div>';
+          var ii = debtIntInfo(d, ei);
+          if(ii){
+            c += '<div class="small" style="background:#fff;border-radius:8px;padding:6px;margin-top:4px"><b>' + tw("الفايدة في القسط (للعرض بس):", "Interest in the installment (display only):") + '</b>';
+            if(ii.p0){
+              c += '<div>' + tw("حسب أصل القسط الأصلي " + fmt(ii.p0) + " على " + d.months + " شهر: الأصل في القسط ", "Based on original principal " + fmt(ii.p0) + " over " + d.months + " months: principal per installment ") + fmt(ii.planPart) + tw("، الفايدة في القسط ", ", interest per installment ") + fmt(ii.planInt) + '</div>'
+                + '<div>' + tw("إجمالي الفايدة على القسط كله: ", "Total interest over the whole plan: ") + fmt(ii.planTotalInt) + '</div>';
+            }
+            c += '<div>' + tw("حسب المتبقي (الأصل) " + fmt(ii.rem) + " على " + ii.left + " قسط باقي: الأصل في القسط ", "Based on remaining principal " + fmt(ii.rem) + " over " + ii.left + " installments left: principal per installment ") + fmt(ii.remPart) + tw("، الفايدة في القسط ", ", interest per installment ") + fmt(ii.remInt) + '</div>'
+              + '<div>' + tw("الفايدة في الأقساط الباقية: ", "Interest in the installments left: ") + fmt(ii.remTotalInt) + '</div></div>';
+          }
           if(ei.start) c += '<div class="small">' + tw("بدأ في: ", "Started: ") + '<b>' + monthLabel(ei.start) + '</b>'
             + (ei.sched && ei.sched !== ei.end ? ' · ' + tw("حسب البداية والمدة كان المفروض يخلص: ", "by start date and duration it should end: ") + monthLabel(ei.sched) : '') + '</div>';
         }
         c += barHtml(pct);
       }
+    }
+    if(!isLent && !isCard){
+      c += '<label class="small" style="display:flex;gap:6px;align-items:center;margin-top:4px"><input type="checkbox" style="width:auto"' + (d.hasInt ? ' checked' : '') + ' onchange="toggleDebtInt(' + d.id + ')"> ' + tw("القسط فيه فايدة", "Installment includes interest") + '</label>';
+      if(d.hasInt) c += '<div style="display:flex;gap:6px;align-items:center;margin-top:4px"><input id="princ_' + d.id + '" dir="ltr" inputmode="decimal" placeholder="' + tw("أصل القسط الأصلي (اختياري)", "Original principal (optional)") + '" value="' + (d.principal > 0 ? money2(d.principal) : '') + '" style="flex:1"><button class="small" onclick="setDebtPrincipal(' + d.id + ')">' + tw("حفظ", "Save") + '</button></div>';
     }
     if(rem > 0){
       c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="pay_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (!isLent && due ? money2(Math.min(due, rem)) : '') + '" placeholder="0.00" style="flex:1;min-width:90px">';
@@ -2502,6 +2545,8 @@ function renderDebts(){
     + '<label>' + tw("مدة القسط بالشهور (مثال: 6 أو 12):", "Duration in months (e.g. 6 or 12):") + '</label><input id="f_debt_months" dir="ltr" inputmode="numeric" placeholder="12">'
     + '<label>' + tw("تاريخ بداية القسط (اختياري):", "Installment start date (optional):") + '</label><input id="f_debt_start" type="date" dir="ltr">'
     + '<label>' + tw("عدد الأقساط اللي اتدفعت قبل كده (اختياري):", "Installments already paid before (optional):") + '</label><input id="f_debt_paidbefore" dir="ltr" inputmode="numeric" placeholder="3">'
+    + '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="f_debt_hasint" style="width:auto"> ' + tw("القسط فيه فايدة", "Installment includes interest") + '</label>'
+    + '<label>' + tw("أصل القسط الأصلي قبل الفايدة (اختياري، لحساب الفايدة في كل قسط):", "Original principal before interest (optional, to work out interest per installment):") + '</label><input id="f_debt_principal" dir="ltr" inputmode="decimal" placeholder="17940">'
     + '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="f_debt_curpaid" style="width:auto"> ' + tw("قسط الشهر ده اتدفع قبل ما أستخدم التطبيق", "This month's installment was already paid (before the app)") + '</label>'
     + '<p class="small">' + tw("لو كتبت تاريخ البداية والمدة، التطبيق يحسب لوحده كام قسط عدّى. ولو كتبت العدد بإيدك هيستخدمه هو. ده مجرد عدّ ومبيتسجلش كمصروف ومبيمسش الميزانية.", "With a start date and duration the app counts the installments already passed. If you type the number yourself, that is used instead. It is only a count: nothing is recorded as an expense and the budget is untouched.") + '</p>'
     + '<p class="small">' + tw("لو كتبت القسط والمدة وسيبت «المبلغ المتبقي» فاضي، التطبيق يحسبه (القسط × عدد الشهور). ولو القسط شغال بقاله شهور اكتب المتبقي دلوقتي.", "If you enter the installment and duration and leave \"Amount remaining\" empty, the app computes it (installment x months). If the plan is already running, enter what remains now.") + '</p></div>'
@@ -2794,7 +2839,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ك", "Version 2026-12-06 X") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ه", "Version 2026-12-06 Y") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4365,6 +4410,48 @@ if(location.search.indexOf("selftest") >= 0){
       reset();
       state.debts = [{id: 4, type: "inst", name: "Test G", total: 800000, monthly: 100000, months: 10, start: st + "-01", paidBefore: 2, curPaid: cur, norm: true, interest: [], repayments: []}];
       eq(debtEndInfo(state.debts[0]).mismatch, null);
+    });
+
+    t("installment includes interest: no mismatch note, display-only split, last payment clears, toggle on saved item", function(){
+      reset(); view = "debts"; render();
+      var oa = window.alert; window.alert = function(){};
+      var cur = currentMonth(), st = prevNext(cur)[0];
+      state.debts = [{id: 3, type: "inst", name: "Test H", total: 1800000, monthly: 152000, months: 20, start: st + "-01", paidBefore: 2, curPaid: cur, norm: true, interest: [], repayments: []}];
+      var e = debtEndInfo(state.debts[0]);
+      eq(e.mismatch != null, true);
+      toggleDebtInt(3);
+      eq(state.debts[0].hasInt, true);
+      e = debtEndInfo(state.debts[0]);
+      eq(e.mismatch, null); eq(e.left, 18); eq(e.paidCount, 2);
+      eq(state.debts[0].total, 1800000);
+      var ii = debtIntInfo(state.debts[0], e);
+      eq(Math.round(ii.remPart), 100000); eq(Math.round(ii.remInt), 52000); eq(ii.remTotalInt, 152000 * 18 - 1800000);
+      eq(ii.p0, undefined);
+      state.debts[0].principal = 2000000;
+      ii = debtIntInfo(state.debts[0], e);
+      eq(Math.round(ii.planPart), 100000); eq(Math.round(ii.planInt), 52000); eq(ii.planTotalInt, 152000 * 20 - 2000000);
+      state.debts[0].total = 100000; view = "debts"; render();
+      var nt = state.transactions.length;
+      document.getElementById("pay_3").value = "1520";
+      payDebt(3);
+      eq(state.transactions.length, nt + 1); eq(debtRemaining(state.debts[0]), 0);
+      eq(state.transactions[state.transactions.length - 1].amount, 152000);
+      state.debts = [{id: 4, type: "inst", name: "Test I", total: 100000, monthly: 152000, months: 0, interest: [], repayments: []}];
+      view = "debts"; render();
+      nt = state.transactions.length;
+      document.getElementById("pay_4").value = "1520"; payDebt(4);
+      eq(state.transactions.length, nt);
+      document.getElementById("f_debt_type").value = "inst";
+      document.getElementById("f_debt_name").value = "Test J";
+      document.getElementById("f_debt_total").value = "5000";
+      document.getElementById("f_debt_monthly").value = "600";
+      document.getElementById("f_debt_months").value = "10";
+      document.getElementById("f_debt_hasint").checked = true;
+      document.getElementById("f_debt_principal").value = "5000";
+      saveDebt();
+      var d = state.debts[state.debts.length - 1];
+      eq(d.hasInt, true); eq(d.principal, 500000);
+      window.alert = oa;
     });
 
     t("borrowed loan (سلفة عليا): counts in owe total, payment is the only budget deduction", function(){
