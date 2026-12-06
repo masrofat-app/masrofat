@@ -1,4 +1,4 @@
-var CACHE = "masrofat-v32";
+var CACHE = "masrofat-v33";
 var ASSETS = ["./", "./index.html", "./manifest.json", "./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png", "./apple-touch-icon.png"];
 self.addEventListener("install", function(e){
   e.waitUntil(caches.open(CACHE).then(function(c){
@@ -11,5 +11,18 @@ self.addEventListener("activate", function(e){
   }).then(function(){ return self.clients.claim(); }));
 });
 self.addEventListener("fetch", function(e){
-  e.respondWith(caches.match(e.request, {ignoreSearch:true}).then(function(hit){ return hit || fetch(e.request); }));
+  if(e.request.method !== "GET") return;
+  e.respondWith(caches.match(e.request, {ignoreSearch:true}).then(function(hit){
+    if(hit) return hit;
+    return fetch(e.request).then(function(res){
+      try{
+        var u = new URL(e.request.url);
+        if(res && res.ok && u.origin === self.location.origin){
+          var copy = res.clone();
+          caches.open(CACHE).then(function(c){ c.put(e.request, copy); });
+        }
+      }catch(err){}
+      return res;
+    });
+  }));
 });

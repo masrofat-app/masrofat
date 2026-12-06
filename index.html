@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 د</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ه</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1093,10 +1093,300 @@ function renderHome(){
   return h;
 }
 
+/* ================= قراءة الإيصالات من صورة (OCR على التليفون) ================= */
+var rcLibP = null, rcWorker = null, rcWorkerTimer = null, rcBusy = false;
+var RC_VENDOR = 'vendor/';
+
+/* أرقام عربية-هندية إلى إنجليزي، وتوحيد الحروف للمقارنة */
+function rcDigits(s){
+  return String(s).replace(/[\u0660-\u0669]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 1632 + 48); })
+                  .replace(/[\u06F0-\u06F9]/g, function(c){ return String.fromCharCode(c.charCodeAt(0) - 1776 + 48); })
+                  .replace(/\u066B/g, '.').replace(/\u066C/g, ',');
+}
+function rcNorm(s){
+  return rcDigits(s).replace(/[\u064B-\u0652\u0640\u200e\u200f]/g, '')
+    .replace(/[\u0623\u0625\u0622\u0671]/g, '\u0627').replace(/\u0649/g, '\u064A').replace(/\u0629/g, '\u0647');
+}
+function rcNum(tok){
+  var t = rcDigits(tok).replace(/[^\d.,]/g, '');
+  if(!t) return null;
+  if(/^\d{1,3}(\.\d{3})+(\,\d{1,2})?$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+  else if(/^\d{1,3}(,\d{3})+(\.\d{1,2})?$/.test(t)) t = t.replace(/,/g, '');
+  else if(/^\d+,\d{1,2}$/.test(t)) t = t.replace(',', '.');
+  else t = t.replace(/,/g, '');
+  var v = parseFloat(t);
+  return isFinite(v) ? v : null;
+}
+function rcAmounts(line){
+  var out = [], re = /\d[\d.,]*/g, m;
+  while((m = re.exec(line))){
+    var digitsOnly = m[0].replace(/\D/g, '');
+    var hasDec = /[.,]\d{1,2}$/.test(m[0]);
+    if(!hasDec && digitsOnly.length >= 6) continue;      /* رقم فاتورة أو تليفون */
+    if(hasDec && digitsOnly.length >= 9) continue;
+    var v = rcNum(m[0]);
+    if(v == null || v <= 0) continue;
+    out.push({ v: v, tok: m[0] });
+  }
+  return out;
+}
+var RC_POS = [['المبلغ المطلوب',12],['grand total',12],['الاجمالي',9],['amount due',10],['total',9],
+              ['اجمالي',6],['المجموع',7],['صافي',6],['المطلوب',4],['اجمالى',9],['الاجمالى',9]];
+var RC_NEG = [['المدفوع',-9],['الباقي',-9],['paid',-8],['change',-8],['الخصم',-9],['discount',-9],
+              ['ضريبه',-6],['ضريبة',-6],['vat',-6],['tax',-6],['السعر',-5],['price',-5],['الكميه',-6],
+              ['الكمية',-6],['qty',-6],['رقم',-7],['فاتوره',-7],['فاتورة',-7],['invoice',-7],['ref',-6],
+              ['هاتف',-8],['تليفون',-8],['موبايل',-8],['باركود',-6],['barcode',-6],['شكرا',-4],['thank',-4],
+              ['تاريخ',-3],['date',-3],['وقت',-3],['time',-3]];
+var RC_LABELS = ['رقم','تاريخ','فاتوره','فاتورة','عميل','كاشير','مندوب','صنف','الكميه','الكمية','السعر',
+                 'الاجمالي','الاجمالى','المطلوب','المدفوع','الباقي','شكرا','هاتف','تليفون','عنوان','بيان',
+                 'استبدال','ضريبه','ضريبة','total','invoice','cashier','date','receipt','thank'];
+
+function rcHasArabic(s){ return /[\u0621-\u064A]/.test(s); }
+function rcLetters(s){ return (s.match(/[A-Za-z\u0621-\u064A]/g) || []).length; }
+
+/* استخراج التاريخ: 12/6/2026 أو 2026-12-06، ويفضّل الأقرب لليوم ومش في المستقبل */
+function rcPickDate(txt, todayISO){
+  var today = todayISO ? new Date(todayISO + 'T00:00:00') : new Date();
+  var cands = [], m, re;
+  var lines = txt.split(/\n/);
+  function push(y, mo, d, line){
+    y = parseInt(y, 10); mo = parseInt(mo, 10); d = parseInt(d, 10);
+    if(y < 100) y += (y < 70 ? 2000 : 1900);
+    if(y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return;
+    var dt = new Date(Date.UTC(y, mo - 1, d));
+    if(dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return;
+    var iso = y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2);
+    var strong = /تاريخ|date/i.test(line) ? 1 : 0;
+    cands.push({ iso: iso, t: dt.getTime(), strong: strong });
+  }
+  for(var i = 0; i < lines.length; i++){
+    var L = lines[i];
+    re = /(\d{4})[\/\-.](\d{1,2})[\/\-.](\d{1,2})/g;
+    while((m = re.exec(L))) push(m[1], m[2], m[3], L);
+    re = /(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/g;
+    while((m = re.exec(L))){
+      var a = parseInt(m[1], 10), b = parseInt(m[2], 10);
+      if(a > 12 && b <= 12) push(m[3], b, a, L);          /* d/m/y */
+      else if(b > 12 && a <= 12) push(m[3], a, b, L);      /* m/d/y */
+      else { push(m[3], a, b, L); push(m[3], b, a, L); }   /* مش واضح: جرّب الاتنين */
+    }
+  }
+  if(!cands.length) return '';
+  var notFuture = cands.filter(function(c){ return c.t <= today.getTime() + 86400000; });
+  var pool = notFuture.length ? notFuture : cands;
+  var strong = pool.filter(function(c){ return c.strong; });
+  if(strong.length) pool = strong;
+  pool.sort(function(x, y){ return y.t - x.t; });
+  return pool[0].iso;
+}
+
+/* استخراج المبلغ: السطر اللي فيه كلمة الإجمالي، وإلا المبلغ المتكرر */
+function rcPickAmount(lines){
+  var best = null, freq = {};
+  for(var i = 0; i < lines.length; i++){
+    var L = lines[i], Lc = L.toLowerCase(), nums = rcAmounts(L);
+    if(!nums.length) continue;
+    var score = 0, k;
+    for(k = 0; k < RC_POS.length; k++) if(Lc.indexOf(RC_POS[k][0]) >= 0) score += RC_POS[k][1];
+    for(k = 0; k < RC_NEG.length; k++) if(Lc.indexOf(RC_NEG[k][0]) >= 0) score += RC_NEG[k][1];
+    for(k = 0; k < nums.length; k++){
+      var key = nums[k].v.toFixed(2);
+      freq[key] = (freq[key] || 0) + 1;
+    }
+    if(score > 0){
+      var cand = { v: nums[nums.length - 1].v, score: score, line: L };
+      if(!best || cand.score > best.score) best = cand;
+    }
+  }
+  if(best) return { amount: best.v, how: 'label' };
+  var top = null;
+  Object.keys(freq).forEach(function(key){
+    if(freq[key] >= 2 && (!top || freq[key] > top.n || (freq[key] === top.n && parseFloat(key) > top.v))) top = { v: parseFloat(key), n: freq[key] };
+  });
+  if(top) return { amount: top.v, how: 'repeat' };
+  return { amount: null, how: '' };
+}
+
+/* تنضيف اسم المحل من حروف سايبة أو رموز من القراءة */
+function rcCleanName(s){
+  var parts = String(s).split(/\s+/).filter(function(w){
+    if(!w) return false;
+    if(/^[\u0621-\u064A]$/.test(w)) return false;          /* حرف واحد سايب */
+    if(/^[^\w\u0621-\u064A]+$/.test(w)) return false;
+    return true;
+  });
+  var out = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return out.slice(0, 40);
+}
+/* اسم المحل: أول سطر فيه حروف عربي ومش عنوان/عنوان فاتورة */
+function rcPickMerchant(lines){
+  for(var i = 0; i < lines.length; i++){
+    var L = lines[i].replace(/[|_\-–—.·•*#]+/g, ' ').trim();
+    if(!rcHasArabic(L)) continue;
+    if(rcLetters(L) < 4) continue;
+    var n = rcNorm(L), isLabel = false;
+    for(var k = 0; k < RC_LABELS.length; k++) if(n.indexOf(rcNorm(RC_LABELS[k])) >= 0){ isLabel = true; break; }
+    if(isLabel) continue;
+    if(rcAmounts(L).length && rcLetters(L) < 8) continue;
+    return rcCleanName(L);
+  }
+  return '';
+}
+function rcPickMethod(txt){
+  if(/فيزا|visa|ماستر|master|شبكه|شبكة|network|كارد|card|credit|debit/i.test(txt)) return 'card';
+  if(/كاش|cash|نقدي/i.test(txt)) return 'cash';
+  return '';
+}
+/* الدالة اللي بتتاخد في الاختبارات: بتحوّل نص الإيصال لبيانات */
+function rcParseReceipt(raw, todayISO){
+  var txt = rcNorm(raw);
+  var lines = txt.split(/\n/).map(function(x){ return x.trim(); }).filter(function(x){ return x.length > 0; });
+  var am = rcPickAmount(lines);
+  var res = {
+    amount: am.amount, how: am.how,
+    date: rcPickDate(txt, todayISO),
+    merchant: rcPickMerchant(lines),
+    method: rcPickMethod(txt)
+  };
+  return res;
+}
+
+/* تحميل المكتبة عند الحاجة بس (مش بتتحمل لو مفيش مسح) */
+function rcLoadLib(){
+  if(window.Tesseract) return Promise.resolve();
+  if(rcLibP) return rcLibP;
+  rcLibP = new Promise(function(res, rej){
+    var s = document.createElement('script');
+    s.src = RC_VENDOR + 'tesseract.min.js';
+    s.onload = function(){ res(); };
+    s.onerror = function(){ rcLibP = null; rej(new Error('library')); };
+    document.head.appendChild(s);
+  });
+  return rcLibP;
+}
+function rcGetWorker(onProg){
+  if(rcWorker){ if(rcWorkerTimer){ clearTimeout(rcWorkerTimer); rcWorkerTimer = null; } return Promise.resolve(rcWorker); }
+  return window.Tesseract.createWorker('ara', 1, {
+    workerPath: RC_VENDOR + 'worker.min.js',
+    corePath: RC_VENDOR,
+    langPath: RC_VENDOR,
+    cacheMethod: 'none',
+    logger: function(m){ if(onProg && m && typeof m.progress === 'number') onProg(m); }
+  }).then(function(w){ rcWorker = w; return w; });
+}
+function rcStopWorker(){
+  if(rcWorkerTimer) { clearTimeout(rcWorkerTimer); rcWorkerTimer = null; }
+  if(rcWorker){ try{ rcWorker.terminate(); }catch(e){} rcWorker = null; }
+}
+function rcDownscale(file, maxW, cb){
+  var img = new Image(), url = URL.createObjectURL(file);
+  img.onload = function(){
+    var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+    var sc = Math.min(1, maxW / Math.max(1, w));
+    var W = Math.max(1, Math.round(w * sc)), H = Math.max(1, Math.round(h * sc));
+    var c = document.createElement('canvas'); c.width = W; c.height = H;
+    var g = c.getContext('2d');
+    g.drawImage(img, 0, 0, W, H);
+    try{ URL.revokeObjectURL(url); }catch(e){}
+    try{ cb(c.toDataURL('image/jpeg', 0.92), W, H); }catch(e){ cb(null); }
+  };
+  img.onerror = function(){ try{ URL.revokeObjectURL(url); }catch(e){} cb(null); };
+  img.src = url;
+}
+function rcBoxMsg(html){ var b = document.getElementById('rcBox'); if(b) b.innerHTML = html; }
+function rcProgress(p){
+  var bar = document.getElementById('rcBar');
+  if(bar) bar.style.width = Math.max(3, Math.min(99, Math.round(p * 100))) + '%';
+}
+/* المسار الكامل: صورة (data URL) → نص → بيانات → ملء الفورم */
+function rcRunImage(dataUrl){
+  var out = { ok: false, parsed: null, raw: '', err: '' };
+  return rcLoadLib().then(function(){
+    return rcGetWorker(function(m){ if(/recogniz/i.test(m.status || '')) rcProgress(m.progress || 0); });
+  }).then(function(w){
+    rcProgress(0.05);
+    return w.recognize(dataUrl);
+  }).then(function(r){
+    out.raw = (r && r.data && r.data.text) || '';
+    out.parsed = rcParseReceipt(out.raw, todayStr());
+    out.ok = true;
+    rcFillForm(out.parsed);
+    rcShowResult(out.parsed, out.raw);
+    if(rcWorkerTimer) clearTimeout(rcWorkerTimer);
+    rcWorkerTimer = setTimeout(rcStopWorker, 180000);
+    return out;
+  });
+}
+function rcFillForm(p){
+  if(!p) return;
+  var el;
+  if(p.amount != null && (el = document.getElementById('f_amount'))) el.value = p.amount.toFixed(2);
+  if(p.date && (el = document.getElementById('f_date'))) el.value = p.date;
+  if(p.merchant && (el = document.getElementById('f_note'))){
+    el.value = el.value ? (p.merchant + ' - ' + el.value) : p.merchant;
+  }
+  if(p.method === 'card'){
+    var sel = document.getElementById('f_bank');
+    if(sel){
+      var hits = [];
+      for(var i = 0; i < sel.options.length; i++){
+        if(/كارت|card/i.test(sel.options[i].value) || /كارت|card/i.test(sel.options[i].text)) hits.push(sel.options[i].value);
+      }
+      if(hits.length === 1) sel.value = hits[0];
+    }
+  }
+}
+function rcShowResult(p, raw){
+  var rows = [];
+  function row(lab, val, ok){ rows.push('<div class="small">' + lab + ': <b style="color:' + (ok ? '#14532d' : '#b91c1c') + '">' + (val || tw('مش واضح', 'not clear')) + '</b></div>'); }
+  row(tw('المبلغ', 'Amount'), p.amount != null ? p.amount.toFixed(2) : '', p.amount != null);
+  row(tw('التاريخ', 'Date'), p.date, !!p.date);
+  row(tw('المحل', 'Merchant'), esc(p.merchant), !!p.merchant);
+  row(tw('طريقة الدفع', 'Payment'), p.method === 'card' ? tw('كارت', 'card') : (p.method === 'cash' ? tw('كاش', 'cash') : ''), !!p.method);
+  rcBoxMsg('<div style="background:#fff;border-radius:10px;padding:8px;margin-top:6px">'
+    + '<div style="font-weight:700;margin-bottom:4px">' + tw('اللي قريته من الإيصال', 'What I read from the receipt') + '</div>'
+    + rows.join('')
+    + '<div class="small" style="margin-top:4px">' + tw('راجع الأرقام قبل الحفظ، وعدّل أي حاجة غلط فوق. الفئة وطريقة الدفع اختيارك.', 'Check the numbers before saving and fix anything above. Category and account are yours to pick.') + '</div>'
+    + '<details style="margin-top:4px"><summary class="small">' + tw('النص اللي اتقرأ من الصورة', 'Text read from the photo') + '</summary><pre dir="auto" style="white-space:pre-wrap;font-size:11px;max-height:180px;overflow:auto">' + esc(raw || '') + '</pre></details>'
+    + '</div>');
+}
+function rcScanBlock(){
+  return '<div class="card" style="background:#eef7ee;color:#14532d;margin-bottom:10px">'
+    + '<div style="font-weight:700;margin-bottom:4px">' + tw('صوّر الإيصال والبيانات تتملا لوحدها', 'Scan the receipt and the form fills itself') + '</div>'
+    + '<div class="small">' + tw('الصورة بتتقرأ على تليفونك ومابتتبعتش لأي مكان. أول مرة بس بنزّل قارئ الفواتير (حوالي 1.7 ميجا) وبيتخزن على التليفون، وبعدها بيشتغل من غير نت.', 'The photo is read on your phone and never uploaded. The first time only, the reader is downloaded (~1.7 MB) and kept on the phone, then it works offline.') + '</div>'
+    + '<input type="file" accept="image/*" capture="environment" id="rcFile" style="display:none" onchange="receiptPicked(this.files[0]);this.value=\'\';">'
+    + '<p><button type="button" class="main" onclick="document.getElementById(\'rcFile\').click()">' + tw('اختار صورة الإيصال', 'Choose the receipt photo') + '</button></p>'
+    + '<div id="rcBox"></div></div>';
+}
+function receiptPicked(file){
+  if(!file) return;
+  if(rcBusy){ __alertT(tw('استنى شوية، لسه بنقرا الإيصال اللي قبله.', 'Hold on, still reading the previous receipt.')); return; }
+  rcBusy = true;
+  rcBoxMsg('<div class="small">' + tw('بنجهز الصورة…', 'Preparing the photo…') + '</div><div class="bar"><div id="rcBar" style="width:3%"></div></div>');
+  rcDownscale(file, 1600, function(dataUrl){
+    if(!dataUrl){
+      rcBusy = false;
+      rcBoxMsg('<div class="small" style="color:#b91c1c">' + tw('مش قادر أفتح الصورة، جرّب صورة تانية.', 'Could not open the image, try another one.') + '</div>');
+      return;
+    }
+    rcBoxMsg('<div class="small">' + tw('بنقرا الإيصال… (أول مرة بس بيحمّل القارئ)', 'Reading the receipt… (first time downloads the reader)') + '</div><div class="bar"><div id="rcBar" style="width:3%"></div></div>');
+    rcRunImage(dataUrl).then(function(){
+      rcBusy = false;
+    }).catch(function(e){
+      rcBusy = false;
+      var msg = (e && e.message === 'library')
+        ? tw('مش قادر أحمّل قارئ الفواتير. اتأكد إن النت شغال وجرّب تاني.', 'Could not load the receipt reader. Check your connection and try again.')
+        : tw('حصلت مشكلة في قراءة الصورة. جرّب صورة أوضح أو اكتب البيانات بنفسك.', 'Something went wrong reading the image. Try a clearer photo or type it in.');
+      rcBoxMsg('<div class="small" style="color:#b91c1c">' + msg + '</div>');
+    });
+  });
+}
+
 function renderAdd(){
   var t = editingId ? getTransaction(editingId) : null;
   var type = t ? t.type : "expense";
   var h = '<h1>' + (t ? 'تعديل المعاملة رقم ' + t.id : 'إضافة معاملة') + '</h1>'
+    + (t ? '' : rcScanBlock())
     + '<form onsubmit="return saveTransaction(event)">'
     + '<label>النوع</label>'
     + '<select id="f_type" onchange="onTypeChange()">'
@@ -2920,7 +3210,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 د", "Version 2026-12-06 AE") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ه", "Version 2026-12-06 AF") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4603,6 +4893,42 @@ if(location.search.indexOf("selftest") >= 0){
       eq(!!document.getElementById("int_summary"), false);
     });
 
+    t("receipt scan: Arabic receipt reads total, date, merchant, card", function(){
+      var raw = "12/6/2026 4:50:32 PM\nالبان الديناصور\nرقم الفاتورة 1404\nاسم الصنف الكمية السعر الاجمالى\nارز 5 كيلو 2 218.0 436.0\nالاجمالى 436.00 المبلغ المطلوب. 436.00\nالمدفوع فيزا 436.00\nالباقي 0.00";
+      var p = rcParseReceipt(raw, "2026-12-06");
+      eq(p.amount, 436);
+      eq(p.date, "2026-12-06");
+      eq(p.merchant, "البان الديناصور");
+      eq(p.method, "card");
+    });
+    t("receipt scan: Arabic-Indic digits, change and discount are not the total", function(){
+      var raw = "سوبر ماركت النور\nالاجمالى ٢٥٠٫٠٠\nالخصم 10.00\nالمدفوع ٣٠٠٫٠٠\nالباقي ٤٠٫٠٠";
+      var p = rcParseReceipt(raw, "2026-12-06");
+      eq(p.amount, 250);
+      eq(rcNum("١٢٣٫٤٥"), 123.45);
+    });
+    t("receipt scan: English receipt total with thousands", function(){
+      var p = rcParseReceipt("ACME STORE\nCoffee 100.00\nTOTAL 1,234.50\nVISA 1,234.50", "2026-12-06");
+      eq(p.amount, 1234.5);
+      eq(p.method, "card");
+    });
+    t("receipt scan: 3/12/2026 is 3 December, not 12 March", function(){
+      eq(rcParseReceipt("محل تجريبي\nتاريخ: 3/12/2026\nالاجمالي 50.00", "2026-12-06").date, "2026-12-03");
+    });
+    t("receipt scan: unreadable text gives no amount and no crash", function(){
+      var p = rcParseReceipt("###\nلا يوجد ارقام هنا\nشكرا", "2026-12-06");
+      eq(p.amount, null);
+      eq(p.date, "");
+    });
+    t("receipt scan: fills amount, date and note in the add form", function(){
+      reset();
+      view = "add"; render();
+      rcFillForm({amount: 436, date: "2026-12-06", merchant: "محل تجريبي", method: "card"});
+      eq(document.getElementById("f_amount").value, "436.00");
+      eq(document.getElementById("f_date").value, "2026-12-06");
+      eq(document.getElementById("f_note").value, "محل تجريبي");
+      eq(document.getElementById("f_bank").value, "كارت T");
+    });
     t("red card: total = remaining + interest once, percent of that total", function(){
       reset();
       state.debts = [{id: 3, type: "inst", name: "Test W", total: 944028, monthly: 256012, months: 4, paidBefore: 0, norm: true, interest: [], repayments: []},
