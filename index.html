@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ط</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ي</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1083,11 +1083,16 @@ function spendBreakdownHtml(s){
       + tw(" لسه هيتدفعوا الشهر ده: ", " still to be paid this month: ")
       + s.clist.map(function(c){ return esc(c.name) + ' ' + fmt(c.amount); }).join(' + ') + '</div>';
   }
-  h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(Math.max(0, s.left)) + '</b>'
-    + (s.until === "payday"
-        ? tw(" على " + s.days + " يوم لحد يوم القبض " + s.payday, " over " + s.days + " days until payday " + s.payday)
-        : tw(" على " + s.days + " يوم لحد آخر الشهر", " over " + s.days + " days until month end"))
-    + tw(" = كده في اليوم", " = that much per day") + '</div>';
+  if(s.left >= 0){
+    h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(s.left) + '</b>'
+      + (s.until === "payday"
+          ? tw(" على " + s.days + " يوم لحد يوم القبض " + s.payday, " over " + s.days + " days until payday " + s.payday)
+          : tw(" على " + s.days + " يوم لحد آخر الشهر", " over " + s.days + " days until month end"))
+      + tw(" = كده في اليوم", " = that much per day") + '</div>';
+  } else {
+    h += '<div class="sub">' + tw("ناقصك ", "you are short ") + '<b>' + fmt(-s.left) + '</b>'
+      + tw(" عن التزامات الشهر ده، والفاضي في إيدك " + s.days + " يوم.", " for this month's commitments, with " + s.days + " days to go.") + '</div>';
+  }
   h += '<div class="sub" style="margin-top:6px" onclick="event.stopPropagation()">'
     + tw("يوم القبض (اختياري): ", "Payday (optional): ")
     + '<input id="f_payday" dir="ltr" inputmode="numeric" style="width:56px;display:inline-block;margin:0 4px;text-align:center" value="' + (s.payday ? s.payday : '') + '" placeholder="31">'
@@ -3012,7 +3017,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ط", "Version 2026-12-06 AJ") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ي", "Version 2026-12-06 AK") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
