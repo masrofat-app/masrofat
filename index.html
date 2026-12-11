@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ح</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ط</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1090,7 +1090,7 @@ function spendBreakdownHtml(s){
     + tw(" = كده في اليوم", " = that much per day") + '</div>';
   h += '<div class="sub" style="margin-top:6px" onclick="event.stopPropagation()">'
     + tw("يوم القبض (اختياري): ", "Payday (optional): ")
-    + '<input id="f_payday" dir="ltr" inputmode="numeric" style="width:64px;display:inline-block;margin:0 4px" value="' + (s.payday ? s.payday : '') + '" placeholder="' + tw("آخر الشهر", "month end") + '">'
+    + '<input id="f_payday" dir="ltr" inputmode="numeric" style="width:56px;display:inline-block;margin:0 4px;text-align:center" value="' + (s.payday ? s.payday : '') + '" placeholder="31">'
     + '<button type="button" style="width:auto" onclick="setPayday()">' + tw("حفظ", "Save") + '</button>'
     + '<div class="sub" style="margin-top:2px">' + tw("لو سبتها فاضية، الحسبة بتمشي لحد آخر الشهر.", "If left empty, it counts to the end of the month.") + '</div></div>';
   h += '</div>';
@@ -3012,7 +3012,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ح", "Version 2026-12-06 AI") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ط", "Version 2026-12-06 AJ") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
