@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ز</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ح</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -120,7 +120,7 @@ var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs"
 function defaultState(){
   return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], debts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
-          openingBalances:{},openingSince:null};
+          openingBalances:{},openingSince:null,payday:0};
 }
 function loadState(){
   try{
@@ -1020,13 +1020,105 @@ function renderRecurringSection(){
   return h;
 }
 
+/* ================= تقدر تصرف النهاردة =================
+   فلوس معاك دلوقتي (بنوك + كاش، من غير كارت T لأنه ادخار)
+   − الالتزامات الشهرية اللي لسه هتتخصم الشهر ده
+   ÷ الأيام الباقية لحد يوم القبض (أو آخر الشهر لو مفيش يوم قبض) */
+function paydayDay(){
+  var p = parseInt(state.payday, 10);
+  return (p >= 1 && p <= 31) ? p : 0;
+}
+function daysLeftInfo(){
+  var today = todayStr();
+  var d = parseInt(today.slice(8, 10), 10);
+  var dim = daysInMonth(today.slice(0, 7));
+  var pd = paydayDay();
+  if(pd && pd > d) return {days: Math.max(1, pd - d), payday: pd, until: "payday"};
+  return {days: Math.max(1, dim - d + 1), payday: pd, until: "month"};
+}
+function spendableToday(){
+  var bb = bankBalances(), parts = [], cash = 0;
+  Object.keys(bb).forEach(function(k){
+    if(k === "كارت T") return;               /* كارت T ادخار، مش مصروف */
+    cash += bb[k];
+    if(bb[k]) parts.push({name: k, amount: bb[k]});
+  });
+  var cur = currentMonth(), committed = 0, clist = [];
+  (state.recurring || []).forEach(function(r){
+    if(r.startMonth > cur) return;
+    if(r.lastPosted === cur) return;          /* اتسجل خلاص، فمتخصوم من الرصيد */
+    committed += r.amount;
+    clist.push({name: r.name, amount: r.amount});
+  });
+  var left = cash - committed;
+  var di = daysLeftInfo();
+  var daily = left > 0 ? Math.floor(left / di.days) : 0;
+  return {cash: cash, parts: parts, committed: committed, clist: clist, left: left,
+          days: di.days, payday: di.payday, until: di.until, daily: daily, ok: left > 0};
+}
+function toggleSpendBreak(){
+  var el = document.getElementById("spend_break");
+  if(el) el.style.display = (el.style.display === "none" ? "block" : "none");
+}
+function setPaydayWith(n){ state.payday = n; persist(); }
+function setPayday(){
+  var el = document.getElementById("f_payday");
+  var v = el ? String(el.value).trim() : "";
+  var n = v === "" ? 0 : parseInt(v, 10);
+  if(v !== "" && (!isFinite(n) || n < 1 || n > 31)){
+    __alertT(tw("اكتب يوم من 1 لـ 31، أو سيبها فاضية.", "Enter a day from 1 to 31, or leave it empty."));
+    return;
+  }
+  state.payday = n; persist(); render();
+}
+function spendBreakdownHtml(s){
+  var h = '<div id="spend_break" style="display:none;margin-top:6px">';
+  h += '<div class="sub">' + tw("معاك دلوقتي ", "You have now ") + '<b>' + fmt(s.cash) + '</b>';
+  if(s.parts.length){
+    h += ' (' + s.parts.map(function(p){ return esc(p.name) + ' ' + fmt(p.amount); }).join(' + ') + ')';
+  }
+  h += '</div>';
+  if(s.committed > 0){
+    h += '<div class="sub">' + tw("منهم ", "of which ") + '<b>' + fmt(s.committed) + '</b>'
+      + tw(" لسه هيتدفعوا الشهر ده: ", " still to be paid this month: ")
+      + s.clist.map(function(c){ return esc(c.name) + ' ' + fmt(c.amount); }).join(' + ') + '</div>';
+  }
+  h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(Math.max(0, s.left)) + '</b>'
+    + (s.until === "payday"
+        ? tw(" على " + s.days + " يوم لحد يوم القبض " + s.payday, " over " + s.days + " days until payday " + s.payday)
+        : tw(" على " + s.days + " يوم لحد آخر الشهر", " over " + s.days + " days until month end"))
+    + tw(" = كده في اليوم", " = that much per day") + '</div>';
+  h += '<div class="sub" style="margin-top:6px" onclick="event.stopPropagation()">'
+    + tw("يوم القبض (اختياري): ", "Payday (optional): ")
+    + '<input id="f_payday" dir="ltr" inputmode="numeric" style="width:64px;display:inline-block;margin:0 4px" value="' + (s.payday ? s.payday : '') + '" placeholder="' + tw("آخر الشهر", "month end") + '">'
+    + '<button type="button" style="width:auto" onclick="setPayday()">' + tw("حفظ", "Save") + '</button>'
+    + '<div class="sub" style="margin-top:2px">' + tw("لو سبتها فاضية، الحسبة بتمشي لحد آخر الشهر.", "If left empty, it counts to the end of the month.") + '</div></div>';
+  h += '</div>';
+  return h;
+}
+function renderSpendable(){
+  var s = spendableToday();
+  var h = '<div class="card ' + (s.ok ? 'income' : 'expense') + '" style="cursor:pointer" onclick="toggleSpendBreak()">'
+    + '<div>' + tw("تقدر تصرف النهاردة", "You can spend today") + '</div>'
+    + '<div class="num">' + fmt(s.daily) + '</div>';
+  if(s.ok){
+    h += '<div class="sub">' + (s.until === "payday"
+        ? tw("على " + s.days + " يوم لحد يوم القبض " + s.payday, "over " + s.days + " days until payday " + s.payday)
+        : tw("على " + s.days + " يوم لحد آخر الشهر", "over " + s.days + " days until month end"))
+      + ' · ' + tw("دوس على الرقم تشوف الحسبة", "tap to see how") + '</div>';
+  } else {
+    h += '<div class="sub"><b>' + tw("اللي معاك مش كافي لالتزامات الشهر ده. لازم تقلل مصروفك الشهر ده أو تراجع الالتزامات.", "What you have is not enough for this month's commitments. Cut back this month or review the commitments.") + '</b></div>';
+  }
+  return h + spendBreakdownHtml(s) + '</div>';
+}
+
 function renderHome(){
   var rep = monthReport(homeMonth);
   var pn = prevNext(homeMonth);
   var opening = openingBalance(homeMonth);
   var totalIncome = opening + rep.income;   // إجمالي الدخل شامل المرحّل
   var closing = totalIncome - rep.expense;  // = رصيد آخر الشهر
-  var h = '<h1>تقرير شهر <span dir="ltr">' + homeMonth + '</span></h1>'
+  var h = renderSpendable() + '<h1>تقرير شهر <span dir="ltr">' + homeMonth + '</span></h1>'
     + '<div class="nav-month">'
     + '<button class="link" onclick="shiftMonth(\'home\',-1)">← الشهر السابق</button>'
     + '<button class="link" onclick="shiftMonth(\'home\',1)">الشهر التالي →</button></div>'
@@ -2920,7 +3012,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ز", "Version 2026-12-06 AH") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ح", "Version 2026-12-06 AI") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4603,6 +4695,83 @@ if(location.search.indexOf("selftest") >= 0){
       eq(!!document.getElementById("int_summary"), false);
     });
 
+    t("spendable today: cash minus commitments over days left, card T excluded", function(){
+      reset();
+      state.openingBalances = {"بنك A": 800000, "بنك C": 240000, "نقدي": 200000, "كارت T": 500000};
+      state.openingSince = currentMonth();
+      state.recurring = [];
+      var s = spendableToday();
+      eq(s.cash, 1240000);
+      eq(s.committed, 0);
+      eq(s.parts.length, 3);
+      eq(s.parts.some(function(p){ return p.name === "كارت T"; }), false);
+      eq(s.daily, Math.floor(1240000 / daysLeftInfo().days));
+      eq(s.ok, true);
+    });
+    t("spendable today: a recurring expense already posted is not subtracted twice", function(){
+      reset();
+      state.openingBalances = {"بنك A": 800000};
+      state.openingSince = currentMonth();
+      state.recurring = [{id: 1, name: "ايجار", amount: 100000, day: 1, startMonth: currentMonth(),
+                          lastPosted: null, category: "أخرى", bank: "بنك A"}];
+      eq(spendableToday().committed, 100000);
+      postRecurring();
+      var s = spendableToday();
+      eq(s.committed, 0);
+      eq(s.cash, 700000);
+    });
+    t("spendable today: payday shortens the days left", function(){
+      reset();
+      var d = parseInt(todayStr().slice(8,10), 10);
+      state.payday = (d + 3 <= 31) ? d + 3 : 0;
+      var di = daysLeftInfo();
+      if(state.payday){ eq(di.days, 3); eq(di.until, "payday"); }
+      else { eq(di.until, "month"); }
+      state.payday = 1;
+      eq(daysLeftInfo().until, "month");
+      state.payday = 0;
+      eq(daysLeftInfo().until, "month");
+      eq(daysLeftInfo().days, daysInMonth(currentMonth()) - d + 1);
+    });
+    t("spendable today: not enough money gives zero, never a negative number", function(){
+      reset();
+      state.openingBalances = {"بنك A": 50000};
+      state.openingSince = currentMonth();
+      state.recurring = [{id: 9, name: "ايجار", amount: 90000, day: 31, startMonth: currentMonth(),
+                          lastPosted: null, category: "أخرى"}];
+      var s = spendableToday();
+      eq(s.ok, false);
+      eq(s.daily, 0);
+      eq(s.left < 0, true);
+      view = "home"; render();
+      var txt = document.body.textContent;
+      eq(txt.indexOf("تقدر تصرف النهاردة") >= 0, true);
+      eq(txt.indexOf("مش كافي") >= 0, true);
+    });
+    t("spendable today: a new expense lowers the daily number", function(){
+      reset();
+      state.openingBalances = {"بنك A": 2000000};
+      state.openingSince = currentMonth();
+      state.recurring = [];
+      var before = spendableToday().daily;
+      addTransaction("expense", 500000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
+      var after = spendableToday().daily;
+      eq(after < before, true);
+      eq(after, Math.floor(1500000 / daysLeftInfo().days));
+    });
+    t("spendable today: card shows the number and opens the breakdown", function(){
+      reset();
+      state.openingBalances = {"بنك A": 800000};
+      state.openingSince = currentMonth();
+      view = "home"; render();
+      eq(document.body.textContent.indexOf("تقدر تصرف النهاردة") >= 0, true);
+      eq(document.getElementById("spend_break").style.display, "none");
+      toggleSpendBreak();
+      eq(document.getElementById("spend_break").style.display, "block");
+      eq(document.getElementById("spend_break").textContent.indexOf("معاك دلوقتي") >= 0, true);
+      setPaydayWith(15);
+      eq(state.payday, 15);
+    });
     t("red card: total = remaining + interest once, percent of that total", function(){
       reset();
       state.debts = [{id: 3, type: "inst", name: "Test W", total: 944028, monthly: 256012, months: 4, paidBefore: 0, norm: true, interest: [], repayments: []},
