@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ي</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ك</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1050,10 +1050,14 @@ function spendableToday(){
     committed += r.amount;
     clist.push({name: r.name, amount: r.amount});
   });
-  var left = cash - committed;
+  var goalTarget = state.savingsTarget > 0 ? state.savingsTarget : 0;
+  var goalLeft = goalTarget > 0 ? Math.max(0, goalTarget - savingsMonth(cur)) : 0;
+  var left = cash - committed - goalLeft;
   var di = daysLeftInfo();
   var daily = left > 0 ? Math.floor(left / di.days) : 0;
-  return {cash: cash, parts: parts, committed: committed, clist: clist, left: left,
+  var reason = (committed > 0 && goalLeft > 0) ? "both" : (committed > 0 ? "commit" : (goalLeft > 0 ? "goal" : "none"));
+  return {cash: cash, parts: parts, committed: committed, clist: clist,
+          goal: goalLeft, goalTarget: goalTarget, reason: reason, left: left,
           days: di.days, payday: di.payday, until: di.until, daily: daily, ok: left > 0};
 }
 function toggleSpendBreak(){
@@ -1083,6 +1087,10 @@ function spendBreakdownHtml(s){
       + tw(" لسه هيتدفعوا الشهر ده: ", " still to be paid this month: ")
       + s.clist.map(function(c){ return esc(c.name) + ' ' + fmt(c.amount); }).join(' + ') + '</div>';
   }
+  if(s.goal > 0){
+    h += '<div class="sub">' + tw("ومنهم ", "and ") + '<b>' + fmt(s.goal) + '</b>'
+      + tw(" هدف الادخار الشهر ده (اللي لسه ماتحوش)", " this month's savings goal (not saved yet)") + '</div>';
+  }
   if(s.left >= 0){
     h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(s.left) + '</b>'
       + (s.until === "payday"
@@ -1101,6 +1109,15 @@ function spendBreakdownHtml(s){
   h += '</div>';
   return h;
 }
+function spendShortReason(s){
+  if(s.reason === "both") return tw("اللي معاك مش كافي: الالتزامات لسه هتاخد " + fmt(s.committed) + " وهدف الادخار " + fmt(s.goal) + ".",
+    "Not enough: commitments still take " + fmt(s.committed) + " and the savings goal " + fmt(s.goal) + ".");
+  if(s.reason === "commit") return tw("اللي معاك مش كافي للالتزامات اللي لسه هتتدفع (" + fmt(s.committed) + ").",
+    "Not enough for the commitments still due (" + fmt(s.committed) + ").");
+  if(s.reason === "goal") return tw("اللي معاك مش كافي لهدف الادخار (" + fmt(s.goal) + ").",
+    "Not enough for the savings goal (" + fmt(s.goal) + ").");
+  return tw("مفيش فلوس كفاية في الحسابات.", "There is not enough money in the accounts.");
+}
 function renderSpendable(){
   var s = spendableToday();
   var h = '<div class="card ' + (s.ok ? 'income' : 'expense') + '" style="cursor:pointer" onclick="toggleSpendBreak()">'
@@ -1112,7 +1129,8 @@ function renderSpendable(){
         : tw("على " + s.days + " يوم لحد آخر الشهر", "over " + s.days + " days until month end"))
       + ' · ' + tw("دوس على الرقم تشوف الحسبة", "tap to see how") + '</div>';
   } else {
-    h += '<div class="sub"><b>' + tw("اللي معاك مش كافي لالتزامات الشهر ده. لازم تقلل مصروفك الشهر ده أو تراجع الالتزامات.", "What you have is not enough for this month's commitments. Cut back this month or review the commitments.") + '</b></div>';
+    h += '<div class="sub"><b>' + spendShortReason(s) + '</b></div>'
+      + '<div class="sub">' + tw("لازم تقلل مصروفك الشهر ده.", "You need to cut back this month.") + '</div>';
   }
   return h + spendBreakdownHtml(s) + '</div>';
 }
@@ -3017,7 +3035,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ي", "Version 2026-12-06 AK") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ك", "Version 2026-12-06 AL") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4704,6 +4722,7 @@ if(location.search.indexOf("selftest") >= 0){
       reset();
       state.openingBalances = {"بنك A": 800000, "بنك C": 240000, "نقدي": 200000, "كارت T": 500000};
       state.openingSince = currentMonth();
+      state.savingsTarget = 0;
       state.recurring = [];
       var s = spendableToday();
       eq(s.cash, 1240000);
@@ -4757,6 +4776,7 @@ if(location.search.indexOf("selftest") >= 0){
       reset();
       state.openingBalances = {"بنك A": 2000000};
       state.openingSince = currentMonth();
+      state.savingsTarget = 0;
       state.recurring = [];
       var before = spendableToday().daily;
       addTransaction("expense", 500000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
@@ -4776,6 +4796,47 @@ if(location.search.indexOf("selftest") >= 0){
       eq(document.getElementById("spend_break").textContent.indexOf("معاك دلوقتي") >= 0, true);
       setPaydayWith(15);
       eq(state.payday, 15);
+    });
+    t("spendable today: the monthly savings goal is subtracted, not double counted", function(){
+      reset();
+      state.openingBalances = {"بنك A": 2000000};
+      state.openingSince = currentMonth();
+      state.recurring = [];
+      state.savingsTarget = 400000;
+      var s = spendableToday();
+      eq(s.goal, 400000);
+      eq(s.left, 1600000);
+      eq(s.daily, Math.floor(1600000 / daysLeftInfo().days));
+      /* لو حوش جزء من الهدف، الباقي منه بس هو اللي بيتخصم */
+      addTransaction("expense", 100000, "ادخار", todayStr(), "تحويل", "fixed").toBank = "كارت T";
+      eq(spendableToday().goal, 300000);
+      /* هدف صفر = زي الأول */
+      state.savingsTarget = 0;
+      eq(spendableToday().goal, 0);
+      eq(spendableToday().left, 2000000 - 100000);
+    });
+    t("spendable today: the red state names what ate the money", function(){
+      reset();
+      state.openingBalances = {"بنك A": 100000};
+      state.openingSince = currentMonth();
+      state.savingsTarget = 0;
+      state.recurring = [{id: 3, name: "ايجار", amount: 150000, day: 31, startMonth: currentMonth(), lastPosted: null, category: "أخرى"}];
+      var s = spendableToday();
+      eq(s.ok, false); eq(s.reason, "commit");
+      view = "home"; render();
+      eq(document.body.textContent.indexOf("للالتزامات اللي لسه هتتدفع") >= 0, true);
+      state.recurring = [];
+      state.savingsTarget = 500000;
+      var g = spendableToday();
+      eq(g.ok, false); eq(g.reason, "goal");
+      render();
+      eq(document.body.textContent.indexOf("مش كافي لهدف الادخار") >= 0, true);
+      state.recurring = [{id: 4, name: "ايجار", amount: 150000, day: 31, startMonth: currentMonth(), lastPosted: null, category: "أخرى"}];
+      var bt = spendableToday();
+      eq(bt.reason, "both");
+      render();
+      eq(document.body.textContent.indexOf("وهدف الادخار") >= 0, true);
+      eq(document.body.textContent.indexOf("0.00") >= 0, true);
     });
     t("red card: total = remaining + interest once, percent of that total", function(){
       reset();
