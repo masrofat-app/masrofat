@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 م</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ن</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1141,8 +1141,12 @@ function spendTodayText(s){
     parts.push(tw("زيادة " + numIso(fmt(-t.rest)) + " عن نصيب اليوم", numIso(fmt(-t.rest)) + " over today's share"));
   }
   if(t.days > 1){
-    parts.push(tw((t.rest >= 0 ? "بيتوزع على " : "هتتخصم من ") + numIso(String(t.days - 1)) + " يوم، فبقى " + numIso(fmt(t.next)) + " في اليوم",
-                  (t.rest >= 0 ? "spread over " : "taken from ") + numIso(String(t.days - 1)) + " days, so " + numIso(fmt(t.next)) + " a day"));
+    if(t.next < 0){
+      parts.push(tw("ومفيش حاجة فاضلة للأيام الجاية", "and nothing left for the coming days"));
+    } else {
+      parts.push(tw((t.rest >= 0 ? "بيتوزع على " : "هتتخصم من ") + numIso(String(t.days - 1)) + " يوم، فبقى " + numIso(fmt(t.next)) + " في اليوم",
+                    (t.rest >= 0 ? "spread over " : "taken from ") + numIso(String(t.days - 1)) + " days, so " + numIso(fmt(t.next)) + " a day"));
+    }
   } else {
     parts.push(tw("آخر يوم في الشهر", "last day of the month"));
   }
@@ -3076,7 +3080,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 م", "Version 2026-12-06 AN") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 ن", "Version 2026-12-06 AO") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4958,6 +4962,18 @@ if(location.search.indexOf("selftest") >= 0){
       var card = document.getElementById("spend_today").closest(".card");
       eq(!!card, true);
       eq(card.textContent.indexOf("تقدر تصرف النهاردة") >= 0, true);
+    });
+    t("spendable today: the today line never shows a negative per-day", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 100000};
+      state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = [];
+      addTransaction("expense", 150000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
+      var s2 = spendableToday(), t2 = spendTodayLine(s2);
+      eq(t2.next < 0, true);
+      var txt = spendTodayText(s2).replace(/<[^>]*>/g,"");
+      eq(txt.indexOf("-") >= 0, false);
+      eq(txt.indexOf("ومفيش حاجة فاضلة") >= 0, true);
     });
     t("red card: total = remaining + interest once, percent of that total", function(){
       reset();
