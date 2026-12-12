@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 ن</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-06 س</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1060,6 +1060,12 @@ function spendableToday(){
           goal: goalLeft, goalTarget: goalTarget, reason: reason, left: left,
           days: di.days, payday: di.payday, until: di.until, daily: daily, ok: left > 0};
 }
+/* الرقم اللي بيتعرض في الكارت = اللي فاضل من نصيب النهاردة (بينزل بنفس اللي بيصرفه) */
+function spendShown(s){
+  if(!s || !s.ok) return 0;
+  var t = spendTodayLine(s);
+  return Math.max(0, t.rest);
+}
 function toggleSpendBreak(){
   var el = document.getElementById("spend_break");
   if(el) el.style.display = (el.style.display === "none" ? "block" : "none");
@@ -1092,11 +1098,10 @@ function spendBreakdownHtml(s){
       + tw(" هدف الادخار الشهر ده (اللي لسه ماتحوش)", " this month's savings goal (not saved yet)") + '</div>';
   }
   if(s.left >= 0){
+    var tt = spendTodayLine(s);
     h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(s.left) + '</b>'
-      + (s.until === "payday"
-          ? tw(" على " + s.days + " يوم لحد يوم القبض " + s.payday, " over " + s.days + " days until payday " + s.payday)
-          : tw(" على " + s.days + " يوم لحد آخر الشهر", " over " + s.days + " days until month end"))
-      + tw(" = كده في اليوم", " = that much per day") + '</div>';
+      + tw("، منهم ", ", of which ") + '<b>' + numIso(fmt(spendShown(s))) + '</b>'
+      + tw(" نصيب النهاردة", " is today's share") + '</div>';
   } else {
     h += '<div class="sub">' + tw("ناقصك ", "you are short ") + '<b>' + fmt(-s.left) + '</b>'
       + tw(" عن اللي محتاجه الشهر ده، والفاضي في إيدك " + s.days + " يوم.", " short of what this month needs, with " + s.days + " days to go.") + '</div>';
@@ -1144,8 +1149,8 @@ function spendTodayText(s){
     if(t.next < 0){
       parts.push(tw("ومفيش حاجة فاضلة للأيام الجاية", "and nothing left for the coming days"));
     } else {
-      parts.push(tw((t.rest >= 0 ? "بيتوزع على " : "هتتخصم من ") + numIso(String(t.days - 1)) + " يوم، فبقى " + numIso(fmt(t.next)) + " في اليوم",
-                    (t.rest >= 0 ? "spread over " : "taken from ") + numIso(String(t.days - 1)) + " days, so " + numIso(fmt(t.next)) + " a day"));
+      parts.push(tw((t.rest >= 0 ? "ولو ماصرفتش تاني، نصيب بكرة " : "وهتتخصم من الأيام الجاية، فبقى نصيب بكرة ") + numIso(fmt(t.next)) + " في اليوم",
+                    (t.rest >= 0 ? "if you stop here, tomorrow's share is " : "it comes off the coming days, so tomorrow's share is ") + numIso(fmt(t.next)) + " a day"));
     }
   } else {
     parts.push(tw("آخر يوم في الشهر", "last day of the month"));
@@ -1166,7 +1171,7 @@ function renderSpendable(){
   var s = spendableToday();
   var h = '<div class="card ' + (s.ok ? 'income' : 'expense') + '" style="cursor:pointer" onclick="toggleSpendBreak()">'
     + '<div>' + tw("تقدر تصرف النهاردة", "You can spend today") + '</div>'
-    + '<div class="num">' + fmt(s.daily) + '</div>';
+    + '<div class="num">' + fmt(spendShown(s)) + '</div>';
   if(s.ok){
     h += '<div class="sub">' + (s.until === "payday"
         ? tw("على " + s.days + " يوم لحد يوم القبض " + s.payday, "over " + s.days + " days until payday " + s.payday)
@@ -3080,7 +3085,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-06 ن", "Version 2026-12-06 AO") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-06 س", "Version 2026-12-06 AP") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4974,6 +4979,28 @@ if(location.search.indexOf("selftest") >= 0){
       var txt = spendTodayText(s2).replace(/<[^>]*>/g,"");
       eq(txt.indexOf("-") >= 0, false);
       eq(txt.indexOf("ومفيش حاجة فاضلة") >= 0, true);
+    });
+    t("spendable today: the big number drops by exactly what is spent today", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 2184840};
+      state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.payday = 0;
+      var before = spendShown(spendableToday());
+      eq(before, Math.floor(2184840 / daysLeftInfo().days));
+      addTransaction("expense", 8150, "أخرى", todayStr(), "", "variable").bank = "بنك A";
+      var after = spendShown(spendableToday());
+      eq(before - after, 8150);
+      var s2 = spendableToday();
+      eq(spendTodayLine(s2).rest, after);
+      /* الرقم المعروض في الكارت نفسه */
+      view = "home"; render();
+      eq(document.querySelector('.card .num').textContent, fmt(after));
+      eq(document.getElementById("spend_today").textContent.indexOf(fmt(after)) >= 0, true);
+      /* الزيادة عن نصيب اليوم توقف الرقم عند صفر وماتنزلش تحت */
+      addTransaction("expense", 200000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
+      eq(spendShown(spendableToday()), 0);
+      render();
+      eq(document.querySelector('.card .num').textContent, "0.00");
     });
     t("red card: total = remaining + interest once, percent of that total", function(){
       reset();
