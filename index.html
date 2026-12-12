@@ -1101,7 +1101,12 @@ function spendBreakdownHtml(s){
     var tt = spendTodayLine(s);
     h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(s.left) + '</b>'
       + tw("، منهم ", ", of which ") + '<b>' + numIso(fmt(spendShown(s))) + '</b>'
-      + tw(" نصيب النهاردة", " is today's share") + '</div>';
+      + tw(" للنهاردة", " for today") + '</div>';
+    if(tt.days > 1){
+      h += '<div class="sub">' + (tt.next >= 0
+        ? tw("ولو ماصرفتش تاني النهاردة، نصيب كل يوم من الأيام الجاية " + numIso(fmt(tt.next)), "if you stop spending today, each coming day gets " + numIso(fmt(tt.next)))
+        : tw("والأيام الجاية مش هيكفيها حاجة", "and nothing is left for the coming days")) + '</div>';
+    }
   } else {
     h += '<div class="sub">' + tw("ناقصك ", "you are short ") + '<b>' + fmt(-s.left) + '</b>'
       + tw(" عن اللي محتاجه الشهر ده، والفاضي في إيدك " + s.days + " يوم.", " short of what this month needs, with " + s.days + " days to go.") + '</div>';
@@ -1141,19 +1146,9 @@ function spendTodayText(s){
   if(t.income > 0) parts.push(tw("دخل النهاردة " + numIso(fmt(t.income)), "came in today " + numIso(fmt(t.income))));
   if(!parts.length) parts.push(tw("مصرفتش حاجة النهاردة", "nothing spent today"));
   if(t.rest >= 0){
-    parts.push(tw("فاضل " + numIso(fmt(t.rest)) + " من نصيب اليوم", numIso(fmt(t.rest)) + " left of today's share"));
+    parts.push(tw("فاضل " + numIso(fmt(t.rest)) + " للنهاردة", numIso(fmt(t.rest)) + " left for today"));
   } else {
     parts.push(tw("زيادة " + numIso(fmt(-t.rest)) + " عن نصيب اليوم", numIso(fmt(-t.rest)) + " over today's share"));
-  }
-  if(t.days > 1){
-    if(t.next < 0){
-      parts.push(tw("ومفيش حاجة فاضلة للأيام الجاية", "and nothing left for the coming days"));
-    } else {
-      parts.push(tw((t.rest >= 0 ? "ولو ماصرفتش تاني، نصيب بكرة " : "وهتتخصم من الأيام الجاية، فبقى نصيب بكرة ") + numIso(fmt(t.next)) + " في اليوم",
-                    (t.rest >= 0 ? "if you stop here, tomorrow's share is " : "it comes off the coming days, so tomorrow's share is ") + numIso(fmt(t.next)) + " a day"));
-    }
-  } else {
-    parts.push(tw("آخر يوم في الشهر", "last day of the month"));
   }
   return parts.join(' · ');
 }
@@ -4906,7 +4901,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(t1.rest, t0.share - 50000);
       eq(t1.next, days > 1 ? Math.floor((3000000 - 50000) / (days - 1)) : 2950000);
       eq(spendTodayText(s1).replace(/<[^>]*>/g,"").indexOf("صرفت النهاردة 500.00") >= 0, true);
-      eq(spendTodayText(s1).replace(/<[^>]*>/g,"").indexOf("من نصيب اليوم") >= 0, true);
+      eq(spendTodayText(s1).replace(/<[^>]*>/g,"").indexOf("للنهاردة") >= 0, true);
     });
     t("spendable today: income today is named and raises today's share", function(){
       reset(); state.lang = "ar";
@@ -4948,7 +4943,8 @@ if(location.search.indexOf("selftest") >= 0){
       eq(t.next < t.share, true);
       var txt = spendTodayText(spendableToday()).replace(/<[^>]*>/g,"");
       eq(txt.indexOf("زيادة") >= 0, true);
-      eq(txt.indexOf("هتتخصم من") >= 0, true);
+      view = "home"; render();
+      eq(document.getElementById("spend_break").textContent.indexOf("الأيام الجاية") >= 0, true);
     });
     t("spendable today: the today line is on the card and moves with a saved transaction", function(){
       reset(); state.lang = "ar";
@@ -4978,7 +4974,10 @@ if(location.search.indexOf("selftest") >= 0){
       eq(t2.next < 0, true);
       var txt = spendTodayText(s2).replace(/<[^>]*>/g,"");
       eq(txt.indexOf("-") >= 0, false);
-      eq(txt.indexOf("ومفيش حاجة فاضلة") >= 0, true);
+      view = "home"; render();
+      var br = document.getElementById("spend_break").textContent;
+      eq(br.indexOf("ناقصك") >= 0, true);
+      eq(txt.indexOf("ومفيش") >= 0, false);
     });
     t("spendable today: the big number drops by exactly what is spent today", function(){
       reset(); state.lang = "ar";
