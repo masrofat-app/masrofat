@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 د</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 هـ</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1229,7 +1229,7 @@ function spendableToday(){
   var cm = committedThisMonth(cur);            /* الثابتة اللي لسه ماتخصمتش + تقديرات الفواتير */
   var committed = cm.total, clist = cm.list;
   var goalTarget = state.savingsTarget > 0 ? state.savingsTarget : 0;
-  var goalLeft = goalTarget > 0 ? Math.max(0, goalTarget - savingsMonth(cur)) : 0;
+  var goalLeft = goalTarget > 0 ? Math.max(0, goalTarget - savingsDone(cur)) : 0;
   var left = cash - committed - goalLeft;
   var di = daysLeftInfo();
   var daily = left > 0 ? Math.floor(left / di.days) : 0;
@@ -2999,6 +2999,19 @@ function savingsMonth(month){
   }
   return total;
 }
+/* الادخار اللي اتعمل فعلاً الشهر ده: مصاريف فئة الادخار + أي تحويل راح لكارت T.
+   التحويل لكارت T بيخرج من الحسابات اللي بتتحسب في «تقدر تصرف النهاردة»،
+   فلو ماتحسبش هنا الهدف بيتخصم مرتين. */
+function savingsDone(month){
+  var total = savingsMonth(month);
+  for(var i=0;i<state.transactions.length;i++){
+    var t = state.transactions[i];
+    if(t.type !== "transfer" || t.toBank !== "كارت T") continue;
+    if(t.date.slice(0,7) !== month) continue;
+    total += t.amount;
+  }
+  return total;
+}
 
 function savingsTotal(){
   var total = 0;
@@ -3130,7 +3143,7 @@ function cardTBalance(){
 function renderSavings(){
   var month = currentMonth();
   var target = state.savingsTarget > 0 ? state.savingsTarget : 0;
-  var saved = savingsMonth(month);
+  var saved = savingsDone(month);
   var rate = savingsRate();
   var sub;
   if(target > 0 && saved >= target){
@@ -3269,7 +3282,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 د", "Version 2026-12-29 D") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 هـ", "Version 2026-12-29 E") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5035,6 +5048,29 @@ if(location.search.indexOf("selftest") >= 0){
       eq(rows[0].id, c.id);
       eq(rows[1].id, b.id);
       eq(rows[2].id, a.id);
+    });
+    t("savings: moving the monthly goal to كارت T counts it once, not twice", function(){
+      reset();
+      state.openingBalances = {"بنك A": 2000000}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 500000; state.recurring = []; state.bills = [];
+      var before = spendableToday();
+      eq(before.goal, 500000);
+      eq(before.left, 1500000);
+      var tr = {id: state.nextId++, type: "transfer", amount: 500000, category: "تحويل",
+                date: todayStr(), note: "", nature: "fixed", toBank: "كارت T", bank: "بنك A"};
+      state.transactions.push(tr);
+      var after = spendableToday();
+      eq(after.cash, 1500000);
+      eq(after.goal, 0);
+      eq(after.left, 1500000);            /* نفس الرقم: اتخصم مرة واحدة بس */
+      eq(after.days, before.days);
+      eq(after.daily, before.daily);
+      eq(savingsDone(currentMonth()), 500000);
+      /* تحويل لحساب بيتحسب (بنك C) مش ادخار: الفلوس لسه في الإيد */
+      var tr2 = {id: state.nextId++, type: "transfer", amount: 100000, category: "تحويل",
+                 date: todayStr(), note: "", nature: "fixed", toBank: "بنك C", bank: "بنك A"};
+      state.transactions.push(tr2);
+      eq(savingsDone(currentMonth()), 500000);
     });
     t("spendable today: not enough money gives zero, never a negative number", function(){
       reset();
