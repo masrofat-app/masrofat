@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v72</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v73</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -518,6 +518,16 @@ function nowTime(){
   return String(t.getHours()).padStart(2,"0") + ":" + String(t.getMinutes()).padStart(2,"0");
 }
 function validTime(s){ return /^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(String(s || "")); }
+/* الساعة بتتخزن 24 ساعة (من خانة الوقت)، وبتتعرض 12 ساعة بص/م عشان 09:38 متبقاش ملخبطة.
+   كل مكان بيعرض ساعة بيستعمل الدالة دي، مفيش ساعة بتتطبع لوحدها. */
+function fmtTime(hhmm){
+  var v = String(hhmm || "");
+  if(!validTime(v)) return v;
+  var hh = parseInt(v.slice(0,2), 10), mm = v.slice(3,5);
+  var pm = hh >= 12, h12 = hh % 12;
+  if(h12 === 0) h12 = 12;
+  return h12 + ":" + mm + " " + (pm ? tw("م", "PM") : tw("ص", "AM"));
+}
 function validDate(s){ return /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(new Date(s+"T00:00:00").getTime()); }
 function validMonth(s){ return /^\d{4}-\d{2}$/.test(s); }
 function prevNext(month){
@@ -940,7 +950,7 @@ function buildCsv(month){
   var rows = listTransactions(month).slice().reverse();
   var lines = [["الرقم","التاريخ","الساعة","النوع","الفئة","المبلغ","الرسوم","ملاحظة","الحساب","إلى حساب"].join(",")];
   rows.forEach(function(t){
-    lines.push([t.id, t.date, t.time || "", (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), (feeOf(t) ? fmt(t.fee) : ""), csvField(t.note), csvField(acctLabel(t.bank || "نقدي")), csvField(acctLabel(t.toBank || ""))].join(","));
+    lines.push([t.id, t.date, (t.time ? fmtTime(t.time) : ""), (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), (feeOf(t) ? fmt(t.fee) : ""), csvField(t.note), csvField(acctLabel(t.bank || "نقدي")), csvField(acctLabel(t.toBank || ""))].join(","));
   });
   return "﻿" + lines.join("\r\n");
 }
@@ -1557,7 +1567,7 @@ function renderHome(){
     h += '<h3>دخل الشهر بالتفصيل (' + fmt(rep.income) + ')</h3><div class="tablewrap"><table class="listtbl">'
       + '<tr><th>التاريخ</th><th>الفئة</th><th>المبلغ</th><th>ملاحظة</th></tr>';
     incRows.forEach(function(t){
-      h += '<tr><td>' + esc(t.date) + (t.time ? '<div class="small" dir="ltr">' + esc(t.time) + '</div>' : '') + '</td>'
+      h += '<tr><td>' + esc(t.date) + (t.time ? '<div class="small">' + esc(fmtTime(t.time)) + '</div>' : '') + '</td>'
         + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td><td>' + esc(t.note) + '</td></tr>';
     });
     h += '<tr><td><b>الإجمالي</b></td><td></td><td><b>' + fmt(rep.income) + '</b></td><td></td></tr></table></div>';
@@ -1768,7 +1778,7 @@ function renderList(){
           + ' <span class="small">(' + (NATURE_LABELS[t.nature] || 'متغير') + ')</span>'
           + (t.bank ? ' <span class="small">[' + esc(t.bank) + ']</span>' : '');
       }
-      h += '<tr><td>' + esc(t.date) + (t.time ? '<div class="small" dir="ltr">' + esc(t.time) + '</div>' : '') + '</td><td>' + typeCell + '</td>'
+      h += '<tr><td>' + esc(t.date) + (t.time ? '<div class="small">' + esc(fmtTime(t.time)) + '</div>' : '') + '</td><td>' + typeCell + '</td>'
         + '<td>' + esc(t.category)
         + (t.note ? '<div class="small">' + esc(t.note) + '</div>' : '')
         + (t.items && t.items.length ? '<div class="small">' + t.items.map(function(ii){ return esc(ii.name) + ' ' + fmt(ii.price); }).join('، ') + '</div>' : '') + '</td>'
@@ -3545,7 +3555,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v72", "Version 2026-12-29 · v72") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v73", "Version 2026-12-29 · v73") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5354,9 +5364,9 @@ if(location.search.indexOf("selftest") >= 0){
       eq(tr.type, "transfer");
       eq(tr.time, "18:42");
       view = "list"; listMonth = currentMonth(); render();
-      if(document.getElementById("app").innerHTML.indexOf("18:42") < 0) throw new Error("the list does not show the transfer time");
+      if(document.getElementById("app").innerHTML.indexOf("6:42 م") < 0) throw new Error("the list does not show the transfer time");
       var csv = buildCsv(currentMonth());
-      if(csv.indexOf("18:42") < 0) throw new Error("the csv does not carry the transfer time");
+      if(csv.indexOf("6:42 م") < 0) throw new Error("the csv does not carry the transfer time");
       /* ولو مسح الساعة، مفيش ساعة وهمية */
       view = "add"; render();
       document.getElementById("f_tr_from").value = "بنك A";
@@ -5366,6 +5376,34 @@ if(location.search.indexOf("selftest") >= 0){
       saveTransfer();
       var tr2 = state.transactions[state.transactions.length-1];
       eq(tr2.time === undefined, true);
+    });
+    t("time: the display is 12-hour with ص/م, never a bare 24-hour value", function(){
+      reset(); state.lang = "ar";
+      eq(fmtTime("09:38"), "9:38 ص");      /* 09:38 في التخزين = تسعة ونص الصبح */
+      eq(fmtTime("21:38"), "9:38 م");
+      eq(fmtTime("00:05"), "12:05 ص");
+      eq(fmtTime("12:00"), "12:00 م");
+      eq(fmtTime(""), "");
+      state.lang = "en";
+      eq(fmtTime("09:38"), "9:38 AM");
+      eq(fmtTime("21:38"), "9:38 PM");
+      state.lang = "ar";
+      /* وفي القايمة وفي الإكسل كمان */
+      state.openingBalances = {"نقدي": 100000}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
+      var a = addTransaction("expense", 4500, "مواصلات", todayStr(), "", "variable", "09:38");
+      eq(a.time, "09:38");                 /* اللي بيتخزن 24 ساعة زي ما هو */
+      view = "list"; listMonth = currentMonth(); render();
+      var html = document.getElementById("app").innerHTML;
+      if(html.indexOf("9:38 ص") < 0) throw new Error("the list does not show ص next to the time");
+      if(html.indexOf(">09:38<") >= 0) throw new Error("the list still prints a bare 09:38");
+      var csv = buildCsv(currentMonth());
+      if(csv.indexOf("9:38 ص") < 0) throw new Error("the csv does not carry the marker");
+      if(csv.indexOf("09:38") >= 0) throw new Error("the csv still prints a bare 09:38");
+      /* وساعة مسائية بتتعرض م */
+      var b2 = addTransaction("expense", 2500, "أكل ومشروبات", todayStr(), "", "variable", "21:38");
+      view = "list"; render();
+      if(document.getElementById("app").innerHTML.indexOf("9:38 م") < 0) throw new Error("the evening time is not shown with م");
     });
     t("time: the bill arrived record keeps the time from its own field", function(){
       reset(); state.lang = "ar";
