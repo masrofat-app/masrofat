@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v84</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v85</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3396,6 +3396,45 @@ function capPaidBefore(d){
   d.paidBefore = cap;
   return true;
 }
+/* ================= عداد الشهر في قسم الديون =================
+   إجمالي الأقساط اللي المفروض تتدفع في الشهر الميلادي: أقساط الديون + الكروت + السلف اللي عليه + الجمعية.
+   المدفوع بيظهر جوه الإجمالي (الإجمالي ماينقصش لما يدفع)، والباقي = الإجمالي - المدفوع.
+   شهور أدوار الجمعية مابتضيفش حاجة. */
+function monthObligations(month){
+  var items = [], total = 0, paid = 0;
+  debtsOf("owe").forEach(function(d){
+    var rem = debtRemaining(d);
+    if(rem <= 0) return;
+    var due = Math.min(debtDue(d), rem);
+    var p = debtPaidSum(d, month);
+    if(!(due > 0) && !(p > 0)) return;
+    items.push({kind: "debt", name: d.name, label: debtTypeLabel(d.type), due: due, paid: p});
+    total += due;
+    paid += p;
+  });
+  gameyat().forEach(function(g){
+    if(!gameyaActive(g, month)) return;
+    if(gameyaIsTurnMonth(g, month)) return;      /* شهر دور: مفيش قسط */
+    var isPaid = !!gameyaPostedFor(g, month);
+    items.push({kind: "gameya", name: g.name, label: tw("جمعية", "Gameya"), due: g.amount, paid: isPaid ? g.amount : 0});
+    total += g.amount;
+    if(isPaid) paid += g.amount;
+  });
+  return {total: total, paid: paid, left: Math.max(0, total - paid), items: items};
+}
+function renderMonthCounter(month){
+  var o = monthObligations(month);
+  if(!o.items.length) return '';
+  var h = '<div class="card expense" style="margin-bottom:10px">'
+    + tw("أقساط ", "Installments in ") + monthLabel(month) + '<div class="num">' + fmt(o.total) + '</div>'
+    + '<div class="sub">' + tw("مدفوع ", "paid ") + numIso(fmt(o.paid)) + tw(" · فاضل ", " · left ") + numIso(fmt(o.left)) + '</div>'
+    + '<div class="sub">' + o.items.map(function(it){
+        return esc(it.name) + ' ' + numIso(fmt(it.due)) + (it.paid >= it.due && it.due > 0 ? ' ✓' : (it.paid > 0 ? ' (' + numIso(fmt(it.paid)) + ')' : ''));
+      }).join(' · ') + '</div>'
+    + '<div class="sub">' + tw("المصاريف الشهرية والفواتير مش داخلة هنا (في أقسامها).", "Monthly expenses and bills are not counted here (they have their own sections).") + '</div>'
+    + '</div>';
+  return h;
+}
 function renderDebts(){
   normalizeDebts();
   var capCh = false; (state.debts || []).forEach(function(d){ if(capPaidBefore(d)) capCh = true; }); if(capCh) persist();
@@ -3411,6 +3450,7 @@ function renderDebts(){
   });
   lent.forEach(function(d){ lentTotal += debtRemaining(d); });
   var h = '<h1>' + tw("الديون والسلف", "Debts and loans") + '</h1>';
+  h += renderMonthCounter(month);
   h += '<div class="cards">'
     + '<div class="card expense">' + tw("عليك (المتبقي)", "You owe (remaining)") + '<div class="num">' + fmt(oweTotal) + '</div>'
     + '<div class="sub">' + tw("دفعات الشهر ده: مدفوع ", "This month's payments: paid ") + numIso(fmt(paidMonth)) + tw(" من ", " of ") + numIso(fmt(dueMonth))
@@ -3984,7 +4024,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v84", "Version 2026-12-29 · v84") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v85", "Version 2026-12-29 · v85") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -7108,6 +7148,57 @@ if(location.search.indexOf("selftest") >= 0){
       eq(bb2["بنك A"], bb1["بنك A"]);          /* البنك مابيتحركش */
       eq(bb2["نقدي"], bb1["نقدي"] - 400000);
       window.alert = oa;
+      reset();
+    });
+    t("month counter: debts + cards + loans + gameya, paid shown inside, turn months add nothing", function(){
+      reset();
+      state.lang = "ar";
+      state.debts = [
+        {id: 1, type: "inst", name: "Test washer", total: 600000, monthly: 100000, months: 6, paidBefore: 0, norm: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "Test card", total: 900000, minPay: 90000, rate: 0, norm: true, interest: [], repayments: []},
+        {id: 3, type: "lent", name: "Test friend", total: 500000, norm: true, interest: [], repayments: []}
+      ];
+      state.gameyat = [{id: 5, name: "Test circle", amount: 400000, startMonth: "2027-01", months: 6, turns: [3, 6], payout: 800000, note: ""}];
+      state.transactions = [];
+      state.nextId = 900;
+      var jan = monthObligations("2027-01");
+      eq(jan.total, 100000 + 90000 + 400000);        /* السلفة اللي ليه مش داخلة */
+      eq(jan.paid, 0);
+      eq(jan.left, 590000);
+      eq(jan.items.length, 3);
+      /* مارس شهر دور: الجمعية مابتضيفش */
+      var mar = monthObligations("2027-03");
+      eq(mar.total, 100000 + 90000);
+      /* بعد دفع قسط يناير: الإجمالي زي ما هو، والمدفوع بيتحرك */
+      var t1 = addTransaction("expense", 100000, "التزامات", "2027-01-05", "Test washer", "fixed");
+      t1.debtId = 1;
+      var jan2 = monthObligations("2027-01");
+      eq(jan2.total, jan.total);
+      eq(jan2.paid, 100000);
+      eq(jan2.left, 490000);
+      /* الجمعية لما تتسجل: مدفوعة جوه الإجمالي */
+      var t2 = addTransaction("expense", 400000, "التزامات", "2027-01-01", "Test circle", "fixed");
+      t2.gameyaId = 5;
+      var jan3 = monthObligations("2027-01");
+      eq(jan3.total, jan.total);
+      eq(jan3.paid, 500000);
+      eq(jan3.left, 90000);
+      /* الكارت بيترسم وفيه الإجمالي والبنود */
+      var rt = todayStr;
+      todayStr = function(){ return "2027-01-10"; };
+      view = "debts"; render();
+      var html = document.getElementById("app").innerHTML;
+      eq(html.indexOf("أقساط يناير 2027") >= 0, true);
+      eq(html.indexOf("5,900.00") >= 0, true);
+      eq(html.indexOf("Test circle") >= 0, true);
+      state.lang = "en"; render();
+      eq(document.getElementById("app").innerHTML.indexOf("Installments in January 2027") >= 0, true);
+      state.lang = "ar";
+      todayStr = rt;
+      /* مفيش ديون ومفيش جمعية: مفيش كارت */
+      state.debts = []; state.gameyat = [];
+      eq(monthObligations("2025-03").items.length, 0);
+      eq(renderMonthCounter("2025-03"), "");
       reset();
     });
     reset();
