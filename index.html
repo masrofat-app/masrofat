@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v91</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v92</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1728,10 +1728,10 @@ function renderAdd(){
     + '<option value="بنك A"' + (t && t.bank==="بنك A" ? " selected" : "") + '>بنك A</option>'
     + '<option value="بنك C"' + (t && t.bank==="بنك C" ? " selected" : "") + '>بنك C</option>'
     + '<option value="كارت T"' + (t && t.bank==="كارت T" ? " selected" : "") + '>' + esc(acctLabel("كارت T")) + '</option>' + customAcctOptions(t ? t.bank : "") + '</select>'
-    + '<div id="fee_wrap"' + ((type === "expense" && feeAllowed(t ? (t.bank || "") : "")) ? '' : ' style="display:none"') + '>'
-    + '<label>رسوم التحويل (اختياري)</label>'
+    + '<div id="fee_wrap"' + (type === "expense" ? '' : ' style="display:none"') + '>'
+    + '<label>رسوم (اختياري)</label>'
     + '<input id="f_fee" dir="ltr" inputmode="decimal" placeholder="0.00" value="' + (t && t.fee ? fmt(t.fee) : '') + '">'
-    + '<p class="small">بتتخصم من الحساب زيادة عن المبلغ، وبتتحسب مصروف في فئة «رسوم».</p></div>'
+    + '<p class="small">بتتخصم من الحساب اللي اخترته (كاش أو بنك) زيادة عن المبلغ، وبتتحسب مصروف في فئة «رسوم».</p></div>'
     + '<label>ملاحظة (اختياري)</label>'
     + '<input id="f_note" value="' + (t ? esc(t.note) : '') + '">'
     + '<button class="main" type="submit">' + (t ? 'حفظ' : 'تسجيل') + '</button>'
@@ -1772,9 +1772,12 @@ function fillCats(){
 function feeAllowed(bank){ return !!bank && bank !== "نقدي"; }
 function updateFeeVisibility(){
   var typeEl = document.getElementById("f_type");
-  var bankEl = document.getElementById("f_bank");
   var fw = document.getElementById("fee_wrap");
-  if(fw) fw.style.display = (typeEl && typeEl.value === "expense" && feeAllowed(bankEl && bankEl.value)) ? "" : "none";
+  var feeEl = document.getElementById("f_fee");
+  var isExp = !!(typeEl && typeEl.value === "expense");
+  if(fw) fw.style.display = isExp ? "" : "none";
+  /* مش مصروف: نمسح أي رسوم متبقية عشان ماتتجاهلش في صمت */
+  if(!isExp && feeEl) feeEl.value = "";
 }
 function updateTrFeeVisibility(){
   var fromEl = document.getElementById("f_tr_from");
@@ -1811,7 +1814,7 @@ function saveTransaction(ev){
     if(bank) tx.bank = bank; else delete tx.bank;
     if(timeVal) tx.time = timeVal; else delete tx.time;
     var fee = 0;
-    if(fields.type === "expense" && feeAllowed(bank)){
+    if(fields.type === "expense"){
       var feeEl = document.getElementById("f_fee");
       var feeTxt = feeEl ? String(feeEl.value || "").trim() : "";
       if(feeTxt){
@@ -4025,7 +4028,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v91", "Version 2026-12-29 · v91") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v92", "Version 2026-12-29 · v92") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -7317,6 +7320,41 @@ if(location.search.indexOf("selftest") >= 0){
       /* كارت الالتزام نفسه */
       var card = Array.prototype.filter.call(document.querySelectorAll("#app .card.light"), function(c){ return c.textContent.indexOf("Test loan") >= 0; })[0];
       eq(card.textContent.indexOf("المتبقي: " + fmt(rem1)) >= 0, true);
+      reset();
+    });
+    t("fees: a fee typed on a cash expense is stored, not silently dropped", function(){
+      reset();
+      state.lang = "ar";
+      state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 1000000, "نقدي": 200000};
+      state.openingSince = "2026-01";
+      state.transactions = [];
+      state.nextId = 400;
+      view = "add"; render();
+      /* الخانة ظاهرة للمصروف حتى لو الحساب كاش */
+      eq(document.getElementById("fee_wrap").style.display, "");
+      document.getElementById("f_type").value = "expense"; onTypeChange();
+      document.getElementById("f_amount").value = "100";
+      document.getElementById("f_category").value = "أكل ومشروبات";
+      document.getElementById("f_bank").value = "";
+      document.getElementById("f_fee").value = "5";
+      saveTransaction({preventDefault: function(){}});
+      var t = state.transactions[0];
+      eq(t.fee, 500);                                   /* اتخزنت فعلًا */
+      eq(t.bank, undefined);
+      var bb = bankBalances();
+      eq(bb["نقدي"], 200000 - 10000 - 500);             /* الكاش نزل 105 */
+      eq(bb["بنك A"], 1000000);
+      eq(feesMonth(currentMonth()), 500);
+      var rep = monthReport(currentMonth());
+      eq(rep.expense, 10500);
+      eq(rep.categories.filter(function(c){ return c.name === "رسوم"; })[0].spent, 500);
+      /* تحويل النوع لدخل بيمسح الرسوم عشان ماتتجاهلش */
+      view = "add"; render();
+      document.getElementById("f_fee").value = "7";
+      document.getElementById("f_type").value = "income"; onTypeChange();
+      eq(document.getElementById("f_fee").value, "");
+      eq(document.getElementById("fee_wrap").style.display, "none");
       reset();
     });
     reset();
