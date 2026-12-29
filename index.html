@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v74</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v75</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -162,7 +162,9 @@ function migrate(){
      فبنحوّل السجل لتحويل لنفس الحساب مرة واحدة. العلم بيتشال بعد التحويل،
      فلو التطبيق فتح تاني مفيش تحويل تاني ومفيش عد مزدوج. */
   (state.transactions || []).forEach(function(t){
-    if(!t || t.type !== "transfer") return;
+    if(!t) return;
+    if(t.note === "تحويل لكارت T"){ t.note = "تحويل لـ F Y"; changed = true; }   /* الاسم القديم في ملاحظة قديمة */
+    if(t.type !== "transfer") return;
     if(t.toOutside){
       t.toBank = "كارت T";
       delete t.toOutside;
@@ -219,10 +221,10 @@ var EN_DICT = {
 "الفعلي": "Actual",
 "النسبة": "Share",
 "ادخار": "Savings",
-"كارت T": "Card T",
-"تحويل لكارت T": "Move to Card T",
-"كارت T - رصيد البداية": "Card T - opening balance",
-"أو اكتب رصيد كارت T الحالي دلوقتي وهو يحسبها": "Or enter the current Card T balance and it will work it out",
+"F Y": "F Y",
+"تحويل لـ F Y": "Move to F Y",
+"F Y - رصيد البداية": "F Y - opening balance",
+"أو اكتب رصيده الحالي دلوقتي وهو يحسبها": "Or enter its current balance and it will work it out",
 "(اكتب نقدي أو بنك a أو بنك c أو كارت t)": "(write نقدي or بنك a or بنك c or كارت t)",
 "الاحتياجات": "Needs",
 "الرغبات": "Wants",
@@ -3420,7 +3422,7 @@ function transferToCardT(){
     if(b) t.bank = b;
     state.transactions.push(t);
   } else {
-    t = addTransaction("expense", amount, "ادخار", todayStr(), "تحويل لكارت T", "fixed");
+    t = addTransaction("expense", amount, "ادخار", todayStr(), tw("تحويل لـ ", "move to ") + acctLabel("كارت T"), "fixed");
     if(b) t.bank = b;
     t.toBank = "كارت T";
   }
@@ -3600,7 +3602,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v74", "Version 2026-12-29 · v74") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v75", "Version 2026-12-29 · v75") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5462,6 +5464,42 @@ if(location.search.indexOf("selftest") >= 0){
       var t2 = state.transactions[state.transactions.length-1];
       eq(t2.amount, 41000);
       eq(t2.time, "09:30");
+    });
+    t("savings: the section is wired to the account now labelled F Y", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 2000000}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.payday = 0; state.recurring = []; state.bills = [];
+      view = "savings"; render();
+      document.getElementById("f_transfer_amt").value = "100";
+      document.getElementById("f_transfer_src").value = "بنك A";
+      document.getElementById("f_transfer_kind").value = "savings";
+      transferToCardT();
+      var t2 = state.transactions[state.transactions.length-1];
+      eq(t2.toBank, "كارت T");                       /* نفس مفتاح الحساب، مش حساب تاني */
+      eq(acctLabel(t2.toBank), "F Y");               /* وبيتعرض F Y */
+      eq(bankBalances()["كارت T"], 10000);
+      eq(savingsDone(currentMonth()), 10000);
+      eq(cardTBalance(), 10000);
+      if(t2.note.indexOf("F Y") < 0) throw new Error("the note does not name F Y");
+      if(t2.note.indexOf("كارت T") >= 0) throw new Error("the note still carries the old name");
+    });
+    t("savings: no screen shows the old name, in either language", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 2000000, "كارت T": 500000}; state.openingSince = currentMonth();
+      state.savingsTarget = 500000; state.payday = 0; state.recurring = []; state.bills = [];
+      state.transactions.push({id: state.nextId++, type: "expense", amount: 100000, category: "ادخار",
+        date: todayStr(), note: "تحويل لكارت T", nature: "fixed", bank: "بنك A", toBank: "كارت T"});
+      migrate();                                      /* الملاحظة القديمة بتتصلح مرة واحدة */
+      if(state.transactions[0].note.indexOf("كارت T") >= 0) throw new Error("old note kept the old name");
+      ["home","add","list","budgets","week","prices","savings","debts","rhythm","backup"].forEach(function(v){
+        ["ar","en"].forEach(function(l){
+          state.lang = l; view = v; render();
+          var txt = document.getElementById("app").innerText;
+          if(txt.indexOf("كارت T") >= 0) throw new Error("the old name is on " + v + " (" + l + ")");
+          if(txt.indexOf("Card T") >= 0) throw new Error("the old english name is on " + v + " (" + l + ")");
+        });
+      });
+      state.lang = "ar";
     });
     t("savings: half the goal never congratulates, and the goal is on its own line", function(){
       reset(); state.lang = "ar";
