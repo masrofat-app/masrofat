@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v89</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v90</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -4025,7 +4025,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v89", "Version 2026-12-29 · v89") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v90", "Version 2026-12-29 · v90") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -7235,6 +7235,48 @@ if(location.search.indexOf("selftest") >= 0){
       var top3 = document.querySelector("#app .card.expense").textContent;
       eq(top3.indexOf("فاضل 0.00") >= 0, true);
       eq(top3.indexOf("مدفوع 6,000.00") >= 0, true);
+      reset();
+    });
+    t("debts: paying drops the remaining on the debt's own card, not only the top card", function(){
+      reset();
+      state.lang = "ar";
+      state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 9000000};
+      state.openingSince = "2026-01";
+      state.debts = [
+        {id: 1, type: "inst", name: "Test fridge", total: 600000, monthly: 100000, months: 6, paidBefore: 0, norm: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "Test visa", total: 1000000, minPay: 100000, rate: 0, norm: true, interest: [{date: "2026-12-01", amount: 35000}], repayments: []}
+      ];
+      state.transactions = [];
+      state.nextId = 990;
+      view = "debts"; render();
+      function cardText(id){
+        var cards = Array.prototype.filter.call(document.querySelectorAll("#app .card.light"), function(c){ return c.textContent.indexOf("Test fridge") >= 0 || c.textContent.indexOf("Test visa") >= 0; });
+        return cards;
+      }
+      function findCard(name){
+        var cards = Array.prototype.filter.call(document.querySelectorAll("#app .card.light"), function(c){ return c.textContent.indexOf(name) >= 0; });
+        return cards[0];
+      }
+      var c1 = findCard("Test fridge");
+      eq(!!c1, true);
+      eq(c1.textContent.indexOf("6,000.00") >= 0, true);
+      document.getElementById("pay_1").value = "1000";
+      payDebt(1);
+      var c1b = findCard("Test fridge");
+      eq(c1b.textContent.indexOf("5,000.00") >= 0, true);     /* الكارت نفسه نزل */
+      eq(c1b.textContent.indexOf("المتبقي: " + fmt(500000)) >= 0, true);
+      eq(debtRemaining(debtById(1)), 500000);
+      /* كارت الكريدت: الدفعة بتسدد الفايدة الأول، فالمتبقي بينقص بجزء الأصل بس */
+      var c2 = findCard("Test visa");
+      var rem2 = debtRemaining(debtById(2));
+      eq(c2.textContent.indexOf(fmt(rem2)) >= 0, true);
+      document.getElementById("pay_2").value = "400";
+      payDebt(2);
+      var rem2b = debtRemaining(debtById(2));
+      eq(rem2b, rem2 - 40000);                                 /* كارت الكريدت: الدفعة بتنزل من المتبقي كاملة */
+      var c2b = findCard("Test visa");
+      eq(c2b.textContent.indexOf(fmt(rem2b)) >= 0, true);
       reset();
     });
     reset();
