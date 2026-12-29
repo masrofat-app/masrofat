@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v85</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v87</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3422,16 +3422,26 @@ function monthObligations(month){
   });
   return {total: total, paid: paid, left: Math.max(0, total - paid), items: items};
 }
-function renderMonthCounter(month){
+function renderMonthCounter(month, oweTotal, intTotal){
   var o = monthObligations(month);
-  if(!o.items.length) return '';
+  var q = debtInterestSummary();
+  if(!o.items.length && !(oweTotal > 0)) return '';
   var h = '<div class="card expense" style="margin-bottom:10px">'
-    + tw("أقساط ", "Installments in ") + monthLabel(month) + '<div class="num">' + fmt(o.total) + '</div>'
-    + '<div class="sub">' + tw("مدفوع ", "paid ") + numIso(fmt(o.paid)) + tw(" · فاضل ", " · left ") + numIso(fmt(o.left)) + '</div>'
-    + '<div class="sub">' + o.items.map(function(it){
+    + '<div>'
+    +   '<div>' + tw("إجمالي اللي عليك", "Total you owe") + '</div>'
+    +   '<div class="num">' + fmt(oweTotal || 0) + '</div>'
+    +   '<div class="sub">' + (q.any ? tw("منها فوايد ", "of which interest ") + numIso(fmt(q.total)) : tw("المتبقي عليك كله", "Everything you still owe")) + '</div>'
+    +   (q.any ? '<div class="sub">' + tw("بالفايدة: ", "including interest: ") + numIso(fmt(q.base)) + tw(" بنسبة ", " at ") + pct1(q.pct) + '%</div>' : '')
+    + '</div>'
+    + '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35)">'
+    +   '<div>' + tw("أقساط ", "Installments in ") + monthLabel(month) + '</div>'
+    +   '<div class="num">' + fmt(o.total) + '</div>'
+    +   '<div class="sub">' + tw("مدفوع ", "paid ") + numIso(fmt(o.paid)) + tw(" · فاضل ", " · left ") + numIso(fmt(o.left)) + '</div>'
+    + '</div>'
+    + (o.items.length ? '<div class="sub">' + o.items.map(function(it){
         return esc(it.name) + ' ' + numIso(fmt(it.due)) + (it.paid >= it.due && it.due > 0 ? ' ✓' : (it.paid > 0 ? ' (' + numIso(fmt(it.paid)) + ')' : ''));
-      }).join(' · ') + '</div>'
-    + '<div class="sub">' + tw("المصاريف الشهرية والفواتير مش داخلة هنا (في أقسامها).", "Monthly expenses and bills are not counted here (they have their own sections).") + '</div>'
+      }).join(' · ') + '</div>' : '')
+    + '<div class="sub">' + tw("المصاريف الشهرية والفواتير مش داخلة في رقم الشهر (في أقسامها).", "Monthly expenses and bills are not part of the monthly figure (they have their own sections).") + '</div>'
     + '</div>';
   return h;
 }
@@ -3450,17 +3460,8 @@ function renderDebts(){
   });
   lent.forEach(function(d){ lentTotal += debtRemaining(d); });
   var h = '<h1>' + tw("الديون والسلف", "Debts and loans") + '</h1>';
-  h += renderMonthCounter(month);
+  h += renderMonthCounter(month, oweTotal, intTotal);
   h += '<div class="cards">'
-    + '<div class="card expense">' + tw("عليك (المتبقي)", "You owe (remaining)") + '<div class="num">' + fmt(oweTotal) + '</div>'
-    + '<div class="sub">' + tw("دفعات الشهر ده: مدفوع ", "This month's payments: paid ") + numIso(fmt(paidMonth)) + tw(" من ", " of ") + numIso(fmt(dueMonth))
-    + (intTotal > 0 ? ' · ' + tw("فوايد اتضافت (جوه المتبقي): ", "interest added (inside the remaining): ") + numIso(fmt(intTotal)) : '') + '</div>'
-    + (function(){
-      var q = debtInterestSummary();
-      if(!q.any) return '';
-      return '<div class="sub"><b>' + tw("إجمالي اللي عليك بالفايدة: ", "Total owed including interest: ") + numIso(fmt(q.base)) + '</b></div>'
-        + '<div class="sub">' + tw("منها فوايد ", "of which interest ") + numIso(fmt(q.total)) + tw(" بنسبة ", " at ") + pct1(q.pct) + '%</div>';
-    })() + '</div>'
     + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div>'
     + (function(){
       var q = debtInterestSummary();
@@ -4024,7 +4025,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v85", "Version 2026-12-29 · v85") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v87", "Version 2026-12-29 · v87") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -6662,7 +6663,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(q.base, q.remaining + q.inst);
       eq(q.base, 13376904);
       eq(q.pct.toFixed(1), "8.8");
-      var txt = document.querySelector(".cards").textContent;
+      var txt = document.getElementById("app").textContent;
       eq(txt.indexOf("133,769.04") >= 0, true);
       eq(txt.indexOf("11,834.82") >= 0, true);
       state.debts[1].interest = [{date: todayStr(), amount: 50000}];
@@ -7199,6 +7200,41 @@ if(location.search.indexOf("selftest") >= 0){
       state.debts = []; state.gameyat = [];
       eq(monthObligations("2025-03").items.length, 0);
       eq(renderMonthCounter("2025-03"), "");
+      reset();
+    });
+    t("debts: one card with the month figure and the total debt, and paying moves the month's left", function(){
+      reset();
+      state.lang = "ar";
+      state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 5000000};
+      state.openingSince = "2026-01";
+      state.debts = [{id: 1, type: "inst", name: "Test washer", total: 2604500, monthly: 200000, months: 13, paidBefore: 0, norm: true, interest: [], repayments: []}];
+      state.gameyat = [{id: 5, name: "Test circle", amount: 400000, startMonth: currentMonth(), months: 6, turns: [3, 6], payout: 800000, note: ""}];
+      state.transactions = [];
+      state.nextId = 950;
+      view = "debts"; render();
+      var top = document.querySelector("#app .card.expense");
+      eq(!!top, true);
+      var t0 = top.textContent;
+      eq(t0.indexOf("إجمالي اللي عليك") >= 0, true);
+      eq(t0.indexOf("إجمالي اللي عليك") < t0.indexOf("أقساط"), true);   /* الإجمالي فوق */
+      eq(t0.indexOf("أقساط") >= 0, true);
+      eq(t0.indexOf("26,045.00") >= 0, true);        /* إجمالي الدين */
+      eq(t0.indexOf("6,000.00") >= 0, true);         /* 2,000 + 4,000 */
+      eq(t0.indexOf("فاضل 6,000.00") >= 0, true);
+      /* دفع قسط الدين من الكارت */
+      document.getElementById("pay_1").value = "2000";
+      payDebt(1);
+      var top2 = document.querySelector("#app .card.expense").textContent;
+      eq(top2.indexOf("فاضل 4,000.00") >= 0, true);   /* الفاضل نقص في نفس الكارت */
+      eq(top2.indexOf("6,000.00") >= 0, true);        /* الإجمالي ثابت */
+      eq(top2.indexOf("24,045.00") >= 0, true);       /* الدين الكلي نقص */
+      /* دفع قسط الجمعية كمان */
+      document.getElementById("gam_paym_5").value = currentMonth();
+      gameyaPayManual(5);
+      var top3 = document.querySelector("#app .card.expense").textContent;
+      eq(top3.indexOf("فاضل 0.00") >= 0, true);
+      eq(top3.indexOf("مدفوع 6,000.00") >= 0, true);
       reset();
     });
     reset();
