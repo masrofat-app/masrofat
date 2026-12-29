@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v71</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v72</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1080,7 +1080,7 @@ function renderTransferSection(){
     + '<label>' + tw("إلى:", "To:") + '</label><select id="f_tr_to">' + acctOptions("نقدي") + '</select>'
     + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_tr_amount" dir="ltr" inputmode="decimal" placeholder="500">'
     + '<label>' + tw("التاريخ:", "Date:") + '</label><input id="f_tr_date" type="date" dir="ltr" value="' + todayStr() + '">'
-    + '<label>' + tw("الساعة (اختياري):", "Time (optional):") + '</label><input id="f_tr_time" type="time" dir="ltr" value="' + nowTime() + '">'
+    + '<label>' + tw("الساعة:", "Time:") + '</label><input id="f_tr_time" type="time" dir="ltr" value="' + nowTime() + '">'
     + '<div id="tr_fee_wrap"><label>' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label><input id="f_tr_fee" dir="ltr" inputmode="decimal" placeholder="0.00"></div>'
     + '<label>' + tw("ملاحظة (اختياري):", "Note (optional):") + '</label><input id="f_tr_note" placeholder="' + tw("مثال: سحب كاش من ATM", "e.g. ATM cash withdrawal") + '">'
     + '<p><button class="main" onclick="saveTransfer()">' + tw("حفظ التحويل", "Save transfer") + '</button></p>';
@@ -1634,7 +1634,7 @@ function renderAdd(){
     + '<datalist id="cats"></datalist>'
     + '<label>التاريخ</label>'
     + '<input id="f_date" type="date" required value="' + (t ? t.date : todayStr()) + '">'
-    + '<label>الساعة (اختياري)</label>'
+    + '<label>الساعة</label>'
     + '<input id="f_time" type="time" value="' + (t ? (t.time || '') : nowTime()) + '">'
     + '<label>منين؟ (كاش ولا بنك)</label>'
     + '<select id="f_bank" onchange="updateFeeVisibility()">'
@@ -3545,7 +3545,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v71", "Version 2026-12-29 · v71") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v72", "Version 2026-12-29 · v72") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
