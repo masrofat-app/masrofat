@@ -21,6 +21,10 @@ h1 { font-size:19px; }
 .tablewrap { overflow-x:auto; }
 table { border-collapse:collapse; width:100%; margin-top:10px; }
 th, td { border:1px solid #ddd; padding:8px 10px; text-align:right; font-size:14px; white-space:nowrap; }
+@media (max-width:520px){
+  th, td { padding:5px 6px; font-size:12.5px; }
+  table.listtbl td, table.listtbl th { white-space:normal; }
+}
 th { background:#eef1f5; }
 .cards { display:flex; gap:10px; margin:12px 0; }
 .card { flex:1; border-radius:8px; padding:14px; color:#fff; }
@@ -67,7 +71,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ب</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ج</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1536,8 +1540,8 @@ function renderList(){
     + '</form>'
     + '<p><button class="link" onclick="exportCsvMonth()">تصدير Excel (CSV) لهذا الشهر</button></p>';
   if(rows.length){
-    h += '<div class="tablewrap"><table><tr><th>التاريخ</th><th>النوع</th><th>الفئة</th>'
-      + '<th>المبلغ</th><th>ملاحظة</th><th></th></tr>';
+    h += '<div class="tablewrap"><table class="listtbl"><tr><th>التاريخ</th><th>النوع</th><th>الفئة</th>'
+      + '<th>المبلغ</th><th></th></tr>';
     rows.forEach(function(t){
       var typeCell;
       if(t.type === "transfer"){
@@ -1548,8 +1552,10 @@ function renderList(){
           + (t.bank ? ' <span class="small">[' + esc(t.bank) + ']</span>' : '');
       }
       h += '<tr><td>' + esc(t.date) + (t.time ? '<div class="small" dir="ltr">' + esc(t.time) + '</div>' : '') + '</td><td>' + typeCell + '</td>'
-        + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td>'
-        + '<td>' + esc(t.note) + (t.items && t.items.length ? '<div class="small">' + t.items.map(function(ii){ return esc(ii.name) + ' ' + fmt(ii.price); }).join('، ') + '</div>' : '') + '</td>'
+        + '<td>' + esc(t.category)
+        + (t.note ? '<div class="small">' + esc(t.note) + '</div>' : '')
+        + (t.items && t.items.length ? '<div class="small">' + t.items.map(function(ii){ return esc(ii.name) + ' ' + fmt(ii.price); }).join('، ') + '</div>' : '') + '</td>'
+        + '<td>' + fmt(t.amount) + '</td>'
         + '<td>' + (t.type === "transfer" ? '' : '<button class="link" onclick="startEdit(' + t.id + ')">تعديل</button> | ')
         + '<button class="link danger" onclick="askDelete(' + t.id + ')">حذف</button></td></tr>';
     });
@@ -3262,7 +3268,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ب", "Version 2026-12-29 B") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ج", "Version 2026-12-29 C") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
