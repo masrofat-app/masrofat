@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ز</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ح</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1268,19 +1268,27 @@ function spendBreakdownHtml(s){
   }
   h += '</div>';
   if(s.committed > 0){
-    h += '<div class="sub">' + tw("منهم ", "of which ") + '<b>' + fmt(s.committed) + '</b>'
-      + tw(" لسه هيتدفعوا الشهر ده: ", " still to be paid this month: ")
-      + s.clist.map(function(c){ return esc(c.name) + ' ' + fmt(c.amount) + (c.est ? tw(" (تقديري)", " (estimate)") : ''); }).join(' + ') + '</div>';
+    h += '<div class="sub">' + tw("ناقص الالتزامات اللي لسه هتتدفع الشهر ده: ", "minus commitments still to be paid this month: ")
+      + '<b>' + numIso(fmt(s.committed)) + '</b> ('
+      + s.clist.map(function(c){ return esc(c.name) + ' ' + numIso(fmt(c.amount)) + (c.est ? tw(" تقديري", " estimate") : ''); }).join(' + ') + ')</div>';
   }
   if(s.goal > 0){
-    h += '<div class="sub">' + tw("ومنهم ", "and ") + '<b>' + fmt(s.goal) + '</b>'
-      + tw(" هدف الادخار الشهر ده (اللي لسه ماتحوش)", " this month's savings goal (not saved yet)") + '</div>';
+    h += '<div class="sub">' + tw("ناقص هدف الادخار اللي لسه ماتحوش: ", "minus the savings goal not saved yet: ")
+      + '<b>' + numIso(fmt(s.goal)) + '</b></div>';
   }
   if(s.left >= 0){
     var tt = spendTodayLine(s);
-    h += '<div class="sub">' + tw("فاضل ", "left ") + '<b>' + fmt(s.left) + '</b>'
-      + tw("، منهم ", ", of which ") + '<b>' + numIso(fmt(spendShown(s))) + '</b>'
-      + tw(" للنهاردة", " for today") + '</div>';
+    h += '<div class="sub">' + tw("= الفاضي للصرف ", "= available to spend ") + '<b>' + numIso(fmt(s.left)) + '</b>'
+      + tw(" على " + numIso(String(s.days)) + " يوم", " over " + s.days + " days")
+      + (s.start && s.end ? tw(" (من " + numIso(s.start) + " لـ " + numIso(s.end) + ")", " (" + s.start + " to " + s.end + ")") : '')
+      + tw(" = ", " = ") + '<b>' + numIso(fmt(tt.share)) + '</b>' + tw(" في اليوم", " a day") + '</div>';
+    if(tt.spent > 0){
+      h += '<div class="sub">' + tw("صرفت النهاردة ", "spent today ") + numIso(fmt(tt.spent))
+        + tw("، فاضل للنهاردة ", ", left for today ") + '<b>' + numIso(fmt(Math.max(0, tt.rest))) + '</b></div>';
+    } else {
+      h += '<div class="sub">' + tw("لسه ماصرفتش النهاردة، فاضل للنهاردة ", "nothing spent yet today, left for today ")
+        + '<b>' + numIso(fmt(Math.max(0, tt.rest))) + '</b></div>';
+    }
     if(tt.days > 1){
       h += '<div class="sub">' + (tt.next >= 0
         ? tw("ولو ماصرفتش تاني النهاردة، نصيب كل يوم من الأيام الجاية " + numIso(fmt(tt.next)), "if you stop spending today, each coming day gets " + numIso(fmt(tt.next)))
@@ -1312,12 +1320,11 @@ function spendTodayLine(s){
     }
   });
   var days = s.days;
-  var poolNow = s.cash - s.committed - s.goal;
-  var poolStart = poolNow + spent - income;      /* أول اليوم */
-  var share = days > 0 ? Math.floor(poolStart / days) : 0;
+  var pool = s.left;                            /* الأساس الوحيد: الفلوس ناقص الالتزامات وهدف الادخار */
+  var share = days > 0 ? Math.floor(pool / days) : 0;
   var rest = share - spent;
-  var next = days > 1 ? Math.floor(poolNow / (days - 1)) : poolNow;
-  return {spent: spent, income: income, share: share, rest: rest, next: next, days: days};
+  var next = days > 1 ? Math.floor(pool / (days - 1)) : pool;
+  return {spent: spent, income: income, share: share, rest: rest, next: next, days: days, pool: pool};
 }
 function spendTodayText(s){
   var t = spendTodayLine(s);
@@ -3328,7 +3335,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ز", "Version 2026-12-29 Z") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ح", "Version 2026-12-29 H") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5150,6 +5157,28 @@ if(location.search.indexOf("selftest") >= 0){
       state.transactions.push(tr2);
       eq(savingsDone(currentMonth()), 500000);
     });
+    t("spendable today: every figure on the card comes from the same base", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 53941, "بنك C": 1697594, "نقدي": 6000};
+      state.openingSince = currentMonth();
+      state.payday = 28; state.savingsTarget = 500000; state.recurring = []; state.bills = [];
+      addTransaction("income", 1700000, "راتب", todayStr(), "", "fixed").bank = "بنك C";
+      addTransaction("expense", 4500, "أخرى", todayStr(), "", "variable").bank = "بنك A";
+      var s = spendableToday(), t = spendTodayLine(s);
+      eq(s.cash, 3453035);                       /* 494.41 + 33,975.94 + 60.00 */
+      eq(s.goal, 500000);
+      eq(s.left, 2953035);
+      eq(t.share, Math.floor(2953035 / s.days)); /* الأساس اللي مكتوب في الكارت */
+      eq(spendShown(s), t.share - 4500);
+      eq(t.next, Math.floor(2953035 / (s.days - 1)));
+      view = "home"; render();
+      var card = document.getElementById("spend_break").parentElement;
+      var txt = card.textContent.replace(/\s+/g, " ");
+      eq(txt.indexOf(fmt(s.left)) >= 0, true);   /* الفاضي للصرف */
+      eq(txt.indexOf(fmt(t.share)) >= 0, true);  /* نصيب اليوم */
+      eq(txt.indexOf(fmt(spendShown(s))) >= 0, true);
+      eq(document.querySelector('.card .num').textContent, fmt(spendShown(s)));
+    });
     t("spendable today: not enough money gives zero, never a negative number", function(){
       reset();
       state.openingBalances = {"بنك A": 50000};
@@ -5245,8 +5274,8 @@ if(location.search.indexOf("selftest") >= 0){
       addTransaction("expense", 50000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
       var s1 = spendableToday(), t1 = spendTodayLine(s1);
       eq(t1.spent, 50000);
-      eq(t1.share, t0.share);
-      eq(t1.rest, t0.share - 50000);
+      eq(t1.share, Math.floor(2950000 / days));
+      eq(t1.rest, t1.share - 50000);
       eq(t1.next, days > 1 ? Math.floor((3000000 - 50000) / (days - 1)) : 2950000);
       eq(spendTodayText(s1).replace(/<[^>]*>/g,"").indexOf("صرفت النهاردة 500.00") >= 0, true);
       eq(spendTodayText(s1).replace(/<[^>]*>/g,"").indexOf("للنهاردة") >= 0, true);
@@ -5259,7 +5288,7 @@ if(location.search.indexOf("selftest") >= 0){
       addTransaction("income", 100000, "راتب", todayStr(), "", "fixed").bank = "بنك A";
       var s = spendableToday(), t = spendTodayLine(s);
       eq(t.income, 100000);
-      eq(t.share, Math.floor((3000000 - 100000 + 100000) / daysLeftInfo().days));
+      eq(t.share, Math.floor(3100000 / daysLeftInfo().days));
       eq(spendTodayText(s).replace(/<[^>]*>/g,"").indexOf("دخل النهاردة 1,000.00") >= 0, true);
       eq(spendTodayText(s).replace(/<[^>]*>/g,"").indexOf("فاضل") >= 0, true);
     });
@@ -5288,7 +5317,7 @@ if(location.search.indexOf("selftest") >= 0){
       addTransaction("expense", spendTodayLine(spendableToday()).share + 10000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
       var t = spendTodayLine(spendableToday());
       eq(t.rest < 0, true);
-      eq(t.next < t.share, true);
+      eq(t.next, Math.floor(spendableToday().left / (t.days - 1)));
       var txt = spendTodayText(spendableToday()).replace(/<[^>]*>/g,"");
       eq(txt.indexOf("زيادة") >= 0, true);
       view = "home"; render();
@@ -5327,7 +5356,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(br.indexOf("ناقصك") >= 0, true);
       eq(txt.indexOf("ومفيش") >= 0, false);
     });
-    t("spendable today: the big number drops by exactly what is spent today", function(){
+    t("spendable today: the big number is the day's share of the pool minus what was spent", function(){
       reset(); state.lang = "ar";
       state.openingBalances = {"بنك A": 2184840};
       state.openingSince = currentMonth();
@@ -5336,7 +5365,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(before, Math.floor(2184840 / daysLeftInfo().days));
       addTransaction("expense", 8150, "أخرى", todayStr(), "", "variable").bank = "بنك A";
       var after = spendShown(spendableToday());
-      eq(before - after, 8150);
+      eq(after, Math.floor((2184840 - 8150) / daysLeftInfo().days) - 8150);
       var s2 = spendableToday();
       eq(spendTodayLine(s2).rest, after);
       /* الرقم المعروض في الكارت نفسه */
@@ -5363,7 +5392,7 @@ if(location.search.indexOf("selftest") >= 0){
       addTransaction("expense", 50000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
       var t1 = spendTodayLine(spendableToday());
       eq(t1.spent, 50000);
-      eq(spendShown(spendableToday()), t0.share - 50000);
+      eq(spendShown(spendableToday()), t1.share - 50000);
       var d = new Date();
       eq(todayStr(), d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" + String(d.getDate()).padStart(2,"0"));
     });
