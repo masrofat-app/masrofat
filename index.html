@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v83</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v84</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3203,8 +3203,11 @@ function gameyaPayManual(id){
   if(!gameyaActive(g, m)){ __alertT(tw("الشهر ده بره مدة الجمعية", "That month is outside the gameya")); return; }
   if(gameyaIsTurnMonth(g, m)){ __alertT(tw("الشهر ده شهر دورك، مفيش قسط فيه — إنت بتقبض فيه.", "That is one of your turn months: there is no installment, you collect instead.")); return; }
   if(gameyaPostedFor(g, m)){ __alertT(tw("قسط الشهر ده متسجل خلاص", "This month's installment is already recorded")); return; }
+  var acctEl = document.getElementById("gam_payacct_" + g.id);
+  var acct = acctEl ? acctEl.value : "";
   var t = addTransaction("expense", g.amount, "التزامات", m + "-01", g.name, "fixed");
   t.gameyaId = g.id;
+  if(acct && acct !== "نقدي") t.bank = acct;      /* نفس قاعدة الديون: كاش = من غير حساب، بنك = الحساب ده */
   persist();
   render();
 }
@@ -3358,6 +3361,7 @@ function renderGameyaCards(){
             return '<option value="' + m + '"' + ((isTurn || paid) ? ' disabled' : '') + (m === firstUnpaid ? ' selected' : '') + '>' + lab + '</option>';
           }).join('')
         + '</select>'
+        + '<select id="gam_payacct_' + g.id + '" style="width:auto">' + acctOptions("نقدي") + '</select>'
         + '<button type="button" onclick="gameyaPayManual(' + g.id + ')">' + tw("دفع القسط ", "Pay installment ") + fmt(g.amount) + '</button></div>';
     }
     c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">'
@@ -3980,7 +3984,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v83", "Version 2026-12-29 · v83") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v84", "Version 2026-12-29 · v84") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -7056,6 +7060,54 @@ if(location.search.indexOf("selftest") >= 0){
       eq(spendShown(s5), 0);
       eq(spendShown(s5) < 0, false);
       todayStr = rt;
+      reset();
+    });
+    t("gameya: paying from a bank moves that bank, cash stays; one month stays one installment", function(){
+      reset();
+      state.lang = "ar";
+      var oa = window.alert;
+      window.alert = function(){};
+      state.payday = 28; state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 5000000, "نقدي": 300000};
+      state.openingSince = "2026-01";
+      state.gameyat = [{id: 4, name: "Test circle", amount: 400000, startMonth: "2027-01", months: 6, turns: [3, 6], payout: 800000, note: ""}];
+      state.transactions = [];
+      state.nextId = 700;
+      view = "debts"; render();
+      var selAcct = document.getElementById("gam_payacct_4");
+      eq(!!selAcct, true);
+      var bb0 = bankBalances();
+      /* الدفع من بنك A */
+      document.getElementById("gam_paym_4").value = "2027-01";
+      selAcct.value = "بنك A";
+      gameyaPayManual(4);
+      var bb1 = bankBalances();
+      eq(bb1["بنك A"], bb0["بنك A"] - 400000);
+      eq(bb1["نقدي"], bb0["نقدي"]);
+      var t = state.transactions.filter(function(x){ return x.gameyaId === 4; })[0];
+      eq(t.bank, "بنك A");
+      eq(t.category, "التزامات");
+      eq(t.type, "expense");
+      eq(t.date, "2027-01-01");
+      /* نفس الشهر تاني: مفيش حركة جديدة */
+      var n1 = state.transactions.length;
+      view = "debts"; render();
+      document.getElementById("gam_paym_4").value = "2027-01";
+      document.getElementById("gam_payacct_4").value = "بنك A";
+      gameyaPayManual(4);
+      eq(state.transactions.length, n1);
+      /* الدفع من الكاش: مفيش bank على الحركة */
+      view = "debts"; render();
+      document.getElementById("gam_paym_4").value = "2027-02";
+      document.getElementById("gam_payacct_4").value = "نقدي";
+      gameyaPayManual(4);
+      var t2 = state.transactions.filter(function(x){ return x.gameyaId === 4 && x.date.slice(0,7) === "2027-02"; })[0];
+      eq(!!t2, true);
+      eq(t2.bank, undefined);
+      var bb2 = bankBalances();
+      eq(bb2["بنك A"], bb1["بنك A"]);          /* البنك مابيتحركش */
+      eq(bb2["نقدي"], bb1["نقدي"] - 400000);
+      window.alert = oa;
       reset();
     });
     reset();
