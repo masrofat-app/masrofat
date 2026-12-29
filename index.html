@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 و</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ز</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1080,6 +1080,7 @@ function renderTransferSection(){
     + '<label>' + tw("إلى:", "To:") + '</label><select id="f_tr_to">' + acctOptions("نقدي") + '</select>'
     + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_tr_amount" dir="ltr" inputmode="decimal" placeholder="500">'
     + '<label>' + tw("التاريخ:", "Date:") + '</label><input id="f_tr_date" type="date" dir="ltr" value="' + todayStr() + '">'
+    + '<label>' + tw("الساعة (اختياري):", "Time (optional):") + '</label><input id="f_tr_time" type="time" dir="ltr" value="' + nowTime() + '">'
     + '<div id="tr_fee_wrap"><label>' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label><input id="f_tr_fee" dir="ltr" inputmode="decimal" placeholder="0.00"></div>'
     + '<label>' + tw("ملاحظة (اختياري):", "Note (optional):") + '</label><input id="f_tr_note" placeholder="' + tw("مثال: سحب كاش من ATM", "e.g. ATM cash withdrawal") + '">'
     + '<p><button class="main" onclick="saveTransfer()">' + tw("حفظ التحويل", "Save transfer") + '</button></p>';
@@ -1097,6 +1098,8 @@ function saveTransfer(){
   catch(e){ __alertT(e.message); throw e; }
   var date = document.getElementById("f_tr_date").value || todayStr();
   if(!validDate(date)){ __alertT(tw("التاريخ غير صالح", "Invalid date")); return; }
+  var timeVal = String((document.getElementById("f_tr_time") || {}).value || "").trim();
+  if(timeVal && !validTime(timeVal)){ __alertT(tw("الساعة لازم تكون بالشكل 14:35", "The time must look like 14:35")); return; }
   var note = document.getElementById("f_tr_note").value.trim();
   var fee = 0;
   var feeTxt = feeAllowed(fromAcct) ? String((document.getElementById("f_tr_fee") || {}).value || "").trim() : "";
@@ -1105,6 +1108,7 @@ function saveTransfer(){
   }
   var t = {id: state.nextId++, type: "transfer", amount: amount, category: "تحويل",
            date: date, note: note, nature: "fixed"};
+  if(timeVal) t.time = timeVal;      /* الساعة اختيارية: لو مسحها مابنحطش ساعة وهمية */
   t.toBank = toAcct;
   if(fee > 0){ t.fee = fee; getOrCreateCategory("رسوم", "expense"); }
   if(fromAcct !== "نقدي") t.bank = fromAcct;
@@ -1113,7 +1117,9 @@ function saveTransfer(){
 }
 
 function renderRecurringSection(){
-  var h = '<hr><h3>' + tw("مصاريف شهرية ثابتة (بتتسجل لوحدها)", "Recurring monthly expenses (auto-recorded)") + '</h3>';
+  var h = '<hr><h3>' + tw("مصاريف شهرية ثابتة (بتتسجل لوحدها)", "Recurring monthly expenses (auto-recorded)") + '</h3>'
+    + '<p class="small">' + tw("المصروف الشهري الثابت بيتسجل لوحده أول ما يجي يومه، فمفيش ساعة بتتسجل معاه (مش بنكتب ساعة مش حقيقية). لو محتاج ساعة محددة، سجله بإيدك من الفورم اللي فوق بالساعة اللي تحبها.",
+        "A fixed monthly expense records itself on its day, so no time is recorded with it (we do not write a time that did not happen). If you need a specific time, record it by hand from the form above with the time you want.") + '</p>';
   var list = state.recurring || [];
   if(list.length){
     h += '<div class="tablewrap"><table><tr><th>' + tw("الاسم", "Name") + '</th><th>' + tw("المبلغ", "Amount") + '</th><th>' + tw("يوم", "Day") + '</th><th></th></tr>';
@@ -1268,7 +1274,10 @@ function saveBillActual(id){
   try{ amount = parseAmount(amtEl ? amtEl.value : ""); }
   catch(e){ __alertT(e.message); throw e; }
   if(!(amount > 0)){ __alertT(tw("اكتب مبلغ الفاتورة الفعلي", "Enter the actual bill amount")); return; }
-  var t = addTransaction("expense", amount, b.category || "فواتير", todayStr(), b.name, "fixed", nowTime());
+  var timeEl = document.getElementById("ba_time_" + id);
+  var timeVal = String((timeEl || {}).value || "").trim();
+  if(timeVal && !validTime(timeVal)){ __alertT(tw("الساعة لازم تكون بالشكل 14:35", "The time must look like 14:35")); return; }
+  var t = addTransaction("expense", amount, b.category || "فواتير", todayStr(), b.name, "fixed", timeVal);
   t.billId = b.id;
   var acct = acctEl ? acctEl.value : "";
   if(acct) t.bank = acct; else delete t.bank;
@@ -1298,6 +1307,7 @@ function renderBillsSection(){
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:4px"><input id="be_est_' + b.id + '" dir="ltr" inputmode="decimal" style="flex:1;min-width:80px" value="' + (est > 0 ? money2(est) : '') + '" placeholder="' + tw("تقدير الشهر", "estimate") + '">'
           + '<button type="button" onclick="setBillEstimate(' + b.id + ')">' + tw("عدّل التقدير", "Set estimate") + '</button></div>'
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:4px"><input id="ba_amt_' + b.id + '" dir="ltr" inputmode="decimal" style="flex:1;min-width:80px" placeholder="' + tw("المبلغ الفعلي", "actual amount") + '">'
+          + '<input id="ba_time_' + b.id + '" type="time" dir="ltr" style="width:auto" value="' + nowTime() + '">'
           + '<select id="ba_acct_' + b.id + '" style="width:auto">' + acctOptions("نقدي") + '</select>'
           + '<button type="button" onclick="saveBillActual(' + b.id + ')">' + tw("وصلت الفاتورة", "Bill arrived") + '</button></div>';
       }
@@ -1320,7 +1330,9 @@ function renderBillsSection(){
     + '</select>'
     + '<p><button class="main" onclick="saveBill()">' + tw("حفظ الفاتورة", "Save bill") + '</button></p>'
     + '<p class="small">' + tw("المبلغ اللي تكتبه هنا تقدير أول مرة بس. بعد كده التقدير بيبقى آخر فاتورة سجلتها، وتقدر تعدله كل شهر.",
-        "The amount here is only the first estimate. After that the estimate is your last recorded bill, and you can change it each month.") + '</p>';
+        "The amount here is only the first estimate. After that the estimate is your last recorded bill, and you can change it each month.") + '</p>'
+    + '<p class="small">' + tw("الفاتورة نفسها مش معاملة، فمفيش ساعة بتتسجل معاها. الساعة بتتسجل لما تضغط «وصلت الفاتورة» فوق - والخانة هناك مليانة بساعة دلوقتي وتقدر تغيّرها.",
+        "A bill on its own is not a transaction, so no time is recorded with it. The time is recorded when you press \"Bill arrived\" above - that field is filled with the current time and you can change it.") + '</p>';
   return h;
 }
 
@@ -1646,11 +1658,13 @@ function renderAdd(){
       + 'PDF مش مدعوم: لو الكشف PDF، حمّله Excel أو CSV من موقع البنك أو التطبيق.</p>'
       + '<p><button class="main" onclick="document.getElementById(\'stmtFile\').click()">اختيار ملف كشف الحساب</button></p>'
       + '<h3>أو الصق نص العمليات</h3>'
+      + '<p class="small">العمليات اللي جاية من كشف البنك أو من النص المُلصق ملهاش ساعة: الكشف بيقول التاريخ بس، ومش بنكتب ساعة مش موجودة فيه.</p>'
       + '<p class="small">لو البنك مش بيديك ملف: افتح صفحة العمليات في موقع البنك، حدّد العمليات وانسخها، والصقها في المربع ده. بيفهم تلقائيًا تنسيق بنك C (Accounts Details) وبنك A (جدول الحركات)، وبيميّز كل عملية باسم بنكها.</p>'
       + '<textarea id="pasteStmt" rows="7" dir="ltr" style="width:100%;font-size:13px" placeholder="2 Dec 2026&#10;IPN-D DEBIT TRANSFER to ...&#10;EGP -3,000.00"></textarea>'
       + '<p><button class="main" onclick="handlePastedStatement()">قراءة النص المُلصق</button></p>';
     h += '<hr><h3>أو الصق إيصال مشتريات</h3>'
       + '<p class="small">ابعت صورة الإيصال للمساعدة على تيليجرام وهو هيديك النص جاهز تلصقه هنا. أو اكتب بنفسك: سطر "المحل: اسم المحل" (اختياري)، "التاريخ: 3/12/2026" (اختياري)، "المصدر: نقدي أو بنك a أو بنك c" (اختياري)، وتحتهم كل صنف في سطر مع سعره، مثال: "جبنة رومي 85". تقدر تلصق أكتر من إيصال ورا بعض، وتقدر كمان تكتب مصروف سريع من غير إيصال في سطر واحد زي "كشري 35".</p>'
+      + '<p class="small">الإيصال مكتوب فيه التاريخ بس، فالمعاملة اللي بتتسجل منه ملهاش ساعة.</p>'
       + '<textarea id="pasteReceipt" rows="6" style="width:100%;font-size:14px" placeholder="المحل: KAZYON&#10;جبنة رومي 85&#10;أرز 62.50"></textarea>'
       + '<p><button class="main" onclick="handlePastedReceipt()">قراءة الإيصال</button></p>';
     h += renderRecurringSection();
@@ -3531,7 +3545,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 و", "Version 2026-12-29 T") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ز", "Version 2026-12-29 U") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5300,6 +5314,71 @@ if(location.search.indexOf("selftest") >= 0){
       eq(rows[0].id, c.id);
       eq(rows[1].id, b.id);
       eq(rows[2].id, a.id);
+    });
+    t("time: every form inside add transaction shows a time already filled", function(){
+      reset(); state.lang = "ar";
+      state.bills = [{id: 9, name: "كهربا", day: 15, base: 35000, category: "فواتير", est: {}, startMonth: currentMonth()}];
+      state.recurring = [];
+      view = "add"; render();
+      var html = document.getElementById("app").innerHTML;
+      var main = document.getElementById("f_time"), tr = document.getElementById("f_tr_time"), bill = document.getElementById("ba_time_9");
+      if(!main || !tr || !bill) throw new Error("a form is missing its time field");
+      if(!validTime(main.value)) throw new Error("the expense/income form time is not filled: " + main.value);
+      if(!validTime(tr.value)) throw new Error("the transfer time is not filled: " + tr.value);
+      if(!validTime(bill.value)) throw new Error("the bill time is not filled: " + bill.value);
+      if(html.indexOf("ba_time_9") < 0) throw new Error("the bill row has no time field in the html");
+      if(html.indexOf("مفيش ساعة بتتسجل معاه") < 0) throw new Error("the recurring section does not say it has no time");
+      if(html.indexOf("ملهاش ساعة") < 0) throw new Error("the paste flows do not say they have no time");
+    });
+    t("time: typing a time and switching the type keeps what he typed", function(){
+      reset(); state.lang = "ar";
+      view = "add"; render();
+      document.getElementById("f_time").value = "07:05";
+      onTypeChange();                       /* تبديل النوع بيعيد حساب الفئة والرسوم بس */
+      eq(document.getElementById("f_time").value, "07:05");
+      document.getElementById("f_type").value = "income";
+      onTypeChange();
+      eq(document.getElementById("f_time").value, "07:05");
+    });
+    t("time: a transfer saves its time, and the list and the csv show it", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 1000000}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
+      view = "add"; render();
+      document.getElementById("f_tr_from").value = "بنك A";
+      document.getElementById("f_tr_to").value = "نقدي";
+      document.getElementById("f_tr_amount").value = "250";
+      document.getElementById("f_tr_time").value = "18:42";
+      saveTransfer();
+      var tr = state.transactions[state.transactions.length-1];
+      eq(tr.type, "transfer");
+      eq(tr.time, "18:42");
+      view = "list"; listMonth = currentMonth(); render();
+      if(document.getElementById("app").innerHTML.indexOf("18:42") < 0) throw new Error("the list does not show the transfer time");
+      var csv = buildCsv(currentMonth());
+      if(csv.indexOf("18:42") < 0) throw new Error("the csv does not carry the transfer time");
+      /* ولو مسح الساعة، مفيش ساعة وهمية */
+      view = "add"; render();
+      document.getElementById("f_tr_from").value = "بنك A";
+      document.getElementById("f_tr_to").value = "نقدي";
+      document.getElementById("f_tr_amount").value = "50";
+      document.getElementById("f_tr_time").value = "";
+      saveTransfer();
+      var tr2 = state.transactions[state.transactions.length-1];
+      eq(tr2.time === undefined, true);
+    });
+    t("time: the bill arrived record keeps the time from its own field", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 500000}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 0; state.recurring = [];
+      state.bills = [{id: 9, name: "كهربا", day: 15, base: 35000, category: "فواتير", est: {}, startMonth: currentMonth()}];
+      view = "add"; render();
+      document.getElementById("ba_amt_9").value = "410";
+      document.getElementById("ba_time_9").value = "09:30";
+      saveBillActual(9);
+      var t2 = state.transactions[state.transactions.length-1];
+      eq(t2.amount, 41000);
+      eq(t2.time, "09:30");
     });
     t("savings: money moved to the card for its charges is not counted as savings", function(){
       reset();
