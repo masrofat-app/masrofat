@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ص</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ق</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -185,7 +185,7 @@ var EN_DICT = {
 "إجمالي المصروفات": "Total expenses",
 "إجمالي الدخل": "Total income",
 "دخل الشهر": "This month's income",
-"الصافي (رصيد آخر الشهر)": "Net (end-of-month balance)",
+"الصافي في حساباتك آخر الشهر": "Net in your accounts at month end",
 "ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)": "Fixed and variable (this month's income and expenses, excluding carry-over)",
 "قاعدة 50/30/20 (على دخل الشهر": "50/30/20 rule (on this month's income",
 "قاعدة 50/30/20 (على مرتبك الثابت": "50/30/20 rule (on your fixed salary",
@@ -634,6 +634,31 @@ function monthReport(month){
 
 /* رصيد أول الشهر: أرصدة البداية (من شهر openingSince) + صافي المعاملات من شهر البداية لحد قبل الشهر ده.
    معاملات قبل شهر البداية تاريخ بس: بتتعرض في التقارير بس مبتدخلش في الأرصدة. */
+/* مجموع أرصدة الحسابات في آخر شهر معين: نفس أرقام الجدول اللي تحت الكارت */
+function balanceAt(month){
+  var bal = 0;
+  var ob = state.openingBalances || {};
+  var since = state.openingSince || null;
+  if(!since || month >= since){
+    for(var k in ob) bal += ob[k];
+  }
+  for(var i=0;i<state.transactions.length;i++){
+    var t = state.transactions[i];
+    var tm = t.date.slice(0,7);
+    if(since && tm < since) continue;
+    if(tm > month) continue;
+    if(t.type === "transfer"){
+      bal -= feeOf(t);
+      if(t.toOutside) bal -= t.amount;
+      continue;
+    }
+    bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
+    if(t.toBank) bal += t.amount;              /* الفلوس اللي راحت لحساب تاني عنده لسه معاه */
+
+  }
+  return bal;
+}
+
 function openingBalance(month){
   var bal = 0;
   var ob = state.openingBalances || {};
@@ -646,11 +671,15 @@ function openingBalance(month){
     var tm = t.date.slice(0,7);
     if(since && tm < since) continue;
     if(t.type === "transfer"){
+      if(tm >= month) continue;              /* تحويلات الشهر ده بتتحسب في الشهر نفسه مش في المرحّل */
       bal -= feeOf(t);                       /* الرسوم بتطلع من الحساب */
       if(t.toOutside) bal -= t.amount;       /* ولو التحويل بره حساباتي، المبلغ كمان خرج */
       continue;
     }
-    if(tm < month) bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
+    if(tm < month){
+      bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
+      if(t.toBank) bal += t.amount;            /* مش خسارة: اتنقلت لحساب تاني عنده */
+    }
   }
   return bal;
 }
@@ -1494,8 +1523,8 @@ function renderHome(){
     + '<div class="card expense">إجمالي المصروفات<div class="num">' + fmt(rep.expense) + '</div>'
     + (rep.collect > 0 ? '<div class="sub">ناقص تحصيلات ' + fmt(rep.collect) + ' (المصروف قبلها ' + fmt(rep.expenseGross) + ')</div>' : '')
     + '</div>'
-    + '<div class="card net">الصافي (رصيد آخر الشهر)<div class="num">' + fmt(closing) + '</div>'
-    + '<div class="sub">إجمالي الدخل - إجمالي المصروفات</div></div>'
+    + '<div class="card net">الصافي في حساباتك آخر الشهر<div class="num">' + fmt(balanceAt(homeMonth)) + '</div>'
+    + '<div class="sub">مجموع أرصدة الحسابات اللي تحت. الدخل ناقص المصروفات مش بيساوي ده لو فيه ادخار أو فلوس بره حساباتك.</div></div>'
     + '</div>'
     + renderBankBreakdown()
     + '<h3>ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)</h3><div class="tablewrap"><table>'
@@ -3494,7 +3523,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ص", "Version 2026-12-29 S") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ق", "Version 2026-12-29 Q") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5315,6 +5344,24 @@ if(location.search.indexOf("selftest") >= 0){
                  date: todayStr(), note: "", nature: "fixed", toBank: "بنك C", bank: "بنك A"};
       state.transactions.push(tr2);
       eq(savingsDone(currentMonth()), 500000);
+    });
+    t("net: the card equals the sum of the account balances whatever moved", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 3000000, "كارت T": 500000}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
+      var e = addTransaction("expense", 100000, "أخرى", todayStr(), "", "variable"); e.bank = "بنك A"; e.fee = 550;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 500000, category: "تحويل",
+        date: todayStr(), note: "فوري يومي", nature: "fixed", bank: "كارت T", toOutside: "فوري يومي"});
+      var sv = addTransaction("expense", 200000, "ادخار", todayStr(), "", "fixed");
+      sv.bank = "بنك A"; sv.toBank = "كارت T";        /* ادخار جوه حساب من حساباته: المجموع ما بينقصش */
+      var bb = bankBalances();
+      var sum = Object.keys(bb).reduce(function(a,k){ return a + bb[k]; }, 0);
+      eq(sum, 3000000 + 500000 - 100000 - 550 - 500000);
+      eq(balanceAt(currentMonth()), sum);
+      eq(openingBalance(prevNext(currentMonth())[1]), sum);   /* المرحّل للشهر الجاي = نفس المجموع */
+      view = "home"; render();
+      var cards = Array.prototype.slice.call(document.querySelectorAll('.cards .card'));
+      eq(cards[2].querySelector('.num').textContent, fmt(sum));
     });
     t("accounts: renaming an account keeps every balance and link", function(){
       reset(); state.lang = "ar";
