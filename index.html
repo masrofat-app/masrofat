@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v82</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v83</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1070,6 +1070,7 @@ function postRecurring(){
         var t = addTransaction("expense", r.amount, r.category,
           m + "-" + (d < 10 ? "0" : "") + d, r.name, "fixed");
         if(r.bank) t.bank = r.bank;
+        t.recId = r.id;                    /* التزام شهري: متحسوب في الالتزامات، مش صرف يومي */
         r.lastPosted = m;
         changed = true;
       }
@@ -1505,14 +1506,18 @@ function spendBreakdownHtml(s){
   return h;
 }
 /* حركة النهاردة: صرفت/دخل، وفاضل من نصيب اليوم، وإيه اللي بيحصل للأيام الجاية */
+/* دفعة التزام (قسط متكرر، فاتورة، جمعية، دين)؟ دي متخصومة أصلاً من الفلوس المتاحة،
+   فمابتنزلش تاني من نصيب اليوم — لو نزلت مرتين الرقم بيبقى صفر يوم الدفع. */
+function isCommitPayment(t){ return !!(t.recId || t.billId || t.gameyaId || t.debtId); }
 function spendTodayLine(s){
-  var today = todayStr(), spent = 0, income = 0, back = 0;
+  var today = todayStr(), spent = 0, spentVar = 0, income = 0, back = 0;
   state.transactions.forEach(function(t){
     if(t.date !== today) return;
     if(t.type === "transfer") return;            /* تحويل بين حسابين: مش دخل ومش مصروف */
     if(t.type === "expense"){
       if(t.toBank && isSavingsAcct(t.toBank)) return;   /* تحويل لحساب ادخار مش مصروف */
       spent += t.amount;
+      if(!isCommitPayment(t)) spentVar += t.amount;
     } else if(t.type === "income"){
       income += t.amount;
     } else if(t.type === "collect"){
@@ -1520,14 +1525,14 @@ function spendTodayLine(s){
     }
   });
   (state.transactions || []).forEach(function(t){
-    if(t.date === today && feeOf(t)) spent += feeOf(t);
+    if(t.date === today && feeOf(t)){ spent += feeOf(t); spentVar += feeOf(t); }
   });
   var days = s.days;
   var pool = s.left;                            /* الأساس الوحيد: الفلوس ناقص الالتزامات وهدف الادخار */
   var share = days > 0 ? Math.floor(pool / days) : 0;
-  var rest = share - spent;
+  var rest = share - spentVar;                  /* الالتزامات متخصومة في pool، فمش بتنزل تاني */
   var next = days > 1 ? Math.floor(pool / (days - 1)) : pool;
-  return {spent: spent, income: income, back: back, share: share, rest: rest, next: next, days: days, pool: pool};
+  return {spent: spent, spentVar: spentVar, income: income, back: back, share: share, rest: rest, next: next, days: days, pool: pool};
 }
 function spendTodayText(s){
   var t = spendTodayLine(s);
@@ -3975,7 +3980,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v82", "Version 2026-12-29 · v82") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v83", "Version 2026-12-29 · v83") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -6981,6 +6986,76 @@ if(location.search.indexOf("selftest") >= 0){
       eq(alerts.length, 2);
       eq(alerts[1].indexOf("دورك") >= 0, true);
       window.alert = oa; window.confirm = oc;
+      reset();
+    });
+    t("day 1: paying every commitment does not subtract it twice from today's figure", function(){
+      reset();
+      var rt = todayStr;
+      todayStr = function(){ return "2027-01-01"; };
+      state.lang = "ar";
+      state.payday = 28;
+      state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 2000000};
+      state.openingSince = "2026-12";
+      state.recurring = [{id: 1, name: "Test rent", amount: 600000, category: "سكن", bank: "بنك A", day: 1, startMonth: "2026-01", lastPosted: "2026-12"}];
+      state.bills = [{id: 2, name: "Test power", day: 1, base: 80000, cat: "فواتير"}];
+      state.gameyat = [{id: 3, name: "Test circle", amount: 400000, startMonth: "2027-01", months: 6, turns: [3, 6], payout: 800000, note: ""}];
+      state.transactions = [];
+      state.nextId = 500;
+      var s0 = spendableToday();
+      eq(s0.cash, 2000000);
+      eq(s0.committed, 1080000);                     /* إيجار + فاتورة تقديرية + جمعية */
+      eq(s0.left, 920000);
+      var l0 = spendTodayLine(s0);
+      eq(l0.rest, l0.share);
+      eq(spendShown(s0) > 0, true);
+      /* يوم 1: الإيجار والجمعية بيتسجلوا لوحدهم */
+      postRecurring();
+      var s1 = spendableToday();
+      eq(s1.left, 920000);                           /* المتاح مابيتغيرش */
+      eq(s1.committed, 80000);                       /* فاضل تقدير الفاتورة */
+      var l1 = spendTodayLine(s1);
+      eq(l1.spent, 1000000);                         /* اتصرف فعلاً: إيجار + جمعية */
+      eq(l1.spentVar, 0);
+      eq(l1.rest, l1.share);                         /* مش بينزل مرتين */
+      eq(spendShown(s1), spendShown(s0));
+      /* تسجيل الفاتورة الفعلية */
+      var tb = addTransaction("expense", 80000, "فواتير", "2027-01-01", "Test power", "fixed");
+      tb.billId = 2;
+      var s2 = spendableToday();
+      eq(s2.left, 920000);
+      eq(s2.committed, 0);
+      var l2 = spendTodayLine(s2);
+      eq(l2.rest, l2.share);
+      eq(spendShown(s2), spendShown(s0));
+      /* دفع قسط دين: مش متحسوب في الالتزامات، فبينزل من الفلوس مرة واحدة بس */
+      var td = addTransaction("expense", 200000, "التزامات", "2027-01-01", "Test loan", "fixed");
+      td.debtId = 77;
+      var s3 = spendableToday();
+      eq(s3.cash, 720000);
+      eq(s3.left, 720000);
+      var l3 = spendTodayLine(s3);
+      eq(l3.spentVar, 0);
+      eq(l3.rest, l3.share);
+      eq(l3.rest < l2.rest, true);                   /* نزل مرة واحدة، مش مرتين */
+      eq(l3.rest, Math.floor(720000 / s3.days));
+      /* مصروف متغير عادي: لسه بينزل من نصيب اليوم زي الأول */
+      addTransaction("expense", 5000, "أكل ومشروبات", "2027-01-01", "قهوة", "variable");
+      var s4 = spendableToday();
+      var l4 = spendTodayLine(s4);
+      eq(l4.spentVar, 5000);
+      eq(l4.rest, l4.share - 5000);
+      /* حالة ضيقة: الرقم بيقف عند صفر ومابيبقاش سالب */
+      state.transactions = [];
+      state.openingBalances = {"بنك A": 300000};
+      state.bills = [];
+      state.recurring = [];
+      var s5 = spendableToday();
+      eq(s5.left < 0, true);
+      eq(s5.daily, 0);
+      eq(spendShown(s5), 0);
+      eq(spendShown(s5) < 0, false);
+      todayStr = rt;
       reset();
     });
     reset();
