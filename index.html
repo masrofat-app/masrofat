@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 م</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ن</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1451,14 +1451,6 @@ function renderHome(){
     + '<div class="card net">الصافي (رصيد آخر الشهر)<div class="num">' + fmt(closing) + '</div>'
     + '<div class="sub">إجمالي الدخل - إجمالي المصروفات</div></div>'
     + '</div>'
-    + '<div class="card" style="background:#eef2f7;color:#1a1a2e">الرسوم'
-    + '<div class="num">' + fmt(feesMonth(homeMonth)) + '</div>'
-    + '<div class="sub">الشهر ده (' + homeMonth + ') · السنة ' + homeMonth.slice(0,4) + ': ' + fmt(feesYear(homeMonth.slice(0,4))) + '</div></div>'
-    + (feesByMonth(homeMonth.slice(0,4)).length > 1
-        ? '<h3>الرسوم بالشهر في ' + homeMonth.slice(0,4) + '</h3><div class="tablewrap"><table class="listtbl"><tr><th>الشهر</th><th>الرسوم</th></tr>'
-          + feesByMonth(homeMonth.slice(0,4)).map(function(r){ return '<tr><td dir="ltr">' + esc(r.month) + '</td><td>' + fmt(r.total) + '</td></tr>'; }).join('')
-          + '</table></div>'
-        : '')
     + renderBankBreakdown()
     + '<h3>ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)</h3><div class="tablewrap"><table>'
     + '<tr><th></th><th>ثابت</th><th>متغير</th></tr>'
@@ -3454,7 +3446,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 م", "Version 2026-12-29 M") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ن", "Version 2026-12-29 N") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
