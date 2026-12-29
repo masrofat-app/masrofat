@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v80</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v81</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3287,8 +3287,8 @@ function renderGameyaCards(){
       var showM = payM.length > 12 ? payM.slice(0, 12) : payM;
       c += '<div class="small"><b>' + tw("بتدفع في: ", "You pay in: ") + '</b>'
         + showM.map(function(m){ return monthLabel(m); }).join(' · ')
-        + (payM.length > 12 ? ' …' : '')
-        + ' (' + payM.length + tw(" شهر", " months") + ' × ' + fmt(g.amount) + ' = <b>' + fmt(payM.length * g.amount) + '</b>)</div>';
+        + (payM.length > 12 ? ' …' : '') + '</div>'
+        + '<div class="small">(' + payM.length + tw(" شهر", " months") + ' × ' + fmt(g.amount) + ' = <b>' + fmt(payM.length * g.amount) + '</b>)</div>';
     }
     /* حاله */
     c += '<div class="small" style="margin-top:4px">'
@@ -3923,7 +3923,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v80", "Version 2026-12-29 · v80") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v81", "Version 2026-12-29 · v81") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
