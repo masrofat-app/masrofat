@@ -67,7 +67,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-28 أ</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 أ</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1034,6 +1034,8 @@ function daysLeftInfo(){
   var dim = daysInMonth(today.slice(0, 7));
   var pd = paydayDay();
   if(pd && pd > d) return {days: Math.max(1, pd - d), payday: pd, until: "payday"};
+  /* يوم القبض عدّى الشهر ده (أو النهاردة): بنحسب لحد يوم القبض اللي جاي الشهر اللي بعده */
+  if(pd) return {days: Math.max(1, (dim - d) + pd), payday: pd, until: "payday"};
   return {days: Math.max(1, dim - d + 1), payday: pd, until: "month"};
 }
 /* ================= فواتير متغيرة (كهربا، ماية، غاز) =================
@@ -3229,7 +3231,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-28 أ", "Version 2026-12-28 A") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 أ", "Version 2026-12-29 A") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4946,10 +4948,28 @@ if(location.search.indexOf("selftest") >= 0){
       if(state.payday){ eq(di.days, 3); eq(di.until, "payday"); }
       else { eq(di.until, "month"); }
       state.payday = 1;
-      eq(daysLeftInfo().until, "month");
+      eq(daysLeftInfo().until, "payday");
+      eq(daysLeftInfo().days, daysInMonth(currentMonth()) - d + 1);
       state.payday = 0;
       eq(daysLeftInfo().until, "month");
       eq(daysLeftInfo().days, daysInMonth(currentMonth()) - d + 1);
+    });
+    t("spendable today: a payday that already passed rolls to next month's payday", function(){
+      reset();
+      var d = parseInt(todayStr().slice(8,10), 10), dim = daysInMonth(currentMonth());
+      state.payday = d;                       /* القبض النهاردة بالظبط */
+      eq(daysLeftInfo().until, "payday");
+      eq(daysLeftInfo().days, dim);           /* لحد نفس اليوم الشهر اللي جاي */
+      if(d > 1){                              /* القبض عدّى امبارح */
+        state.payday = d - 1;
+        eq(daysLeftInfo().days, dim - 1);     /* 29 ديسمبر لحد 28 يناير = 30 يوم */
+      }
+      state.payday = 1;                       /* أول الشهر اللي جاي */
+      eq(daysLeftInfo().days, dim - d + 1);
+      state.openingBalances = {"بنك A": 2000000}; state.openingSince = currentMonth();
+      var s = spendableToday();
+      eq(s.days, dim - d + 1);
+      eq(s.daily, Math.floor(s.left / (dim - d + 1)));
     });
     t("spendable today: not enough money gives zero, never a negative number", function(){
       reset();
