@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ق</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 د</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -649,7 +649,8 @@ function balanceAt(month){
     if(tm > month) continue;
     if(t.type === "transfer"){
       bal -= feeOf(t);
-      if(t.toOutside) bal -= t.amount;
+      if(t.toOutside) bal -= t.amount;      /* فلوس خرجت لمكان بره حساباتي */
+      if(t.fromOutside) bal += t.amount;    /* وفلوس رجعت من بره حساباتي */
       continue;
     }
     bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
@@ -674,6 +675,7 @@ function openingBalance(month){
       if(tm >= month) continue;              /* تحويلات الشهر ده بتتحسب في الشهر نفسه مش في المرحّل */
       bal -= feeOf(t);                       /* الرسوم بتطلع من الحساب */
       if(t.toOutside) bal -= t.amount;       /* ولو التحويل بره حساباتي، المبلغ كمان خرج */
+      if(t.fromOutside) bal += t.amount;     /* ولو الفلوس رجعت من بره حساباتي، بترجع للرصيد */
       continue;
     }
     if(tm < month){
@@ -694,7 +696,9 @@ function bankBalances(){
   state.transactions.forEach(function(t){
     if(since && t.date.slice(0,7) < since) return;
     var signed = (t.type === "income" || t.type === "collect") ? t.amount : -t.amount;
-    if(t.bank) res[t.bank] = (res[t.bank] || 0) + signed;
+    var outsideIn = (t.type === "transfer" && t.fromOutside && !t.bank);  /* رجوع من بره حساباتي: مفيش جيب بيتخصم */
+    if(outsideIn){ /* الوجهة بس هي اللي بتزيد، تحت */ }
+    else if(t.bank) res[t.bank] = (res[t.bank] || 0) + signed;
     else other += signed;
     if(t.toBank) res[t.toBank] = (res[t.toBank] || 0) + t.amount;
     if(feeOf(t)){
@@ -713,6 +717,7 @@ function bankNetSince(bank){
   state.transactions.forEach(function(t){
     if(since && t.date.slice(0,7) < since) return;
     if(t.toBank === bank) net += t.amount;
+    if(t.type === "transfer" && t.fromOutside && !t.bank) return;   /* رجوع من بره حساباتي: مفيش جيب اتخصم */
     var b = t.bank || "نقدي";
     if(b !== bank) return;
     net += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
@@ -1527,6 +1532,7 @@ function renderHome(){
     + '<div class="sub">مجموع أرصدة الحسابات اللي تحت. الدخل ناقص المصروفات مش بيساوي ده لو فيه ادخار أو فلوس بره حساباتك.</div></div>'
     + '</div>'
     + renderBankBreakdown()
+    + renderOutsideHomeLine()
     + '<h3>ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)</h3><div class="tablewrap"><table>'
     + '<tr><th></th><th>ثابت</th><th>متغير</th></tr>'
     + '<tr><td>الدخل</td><td>' + fmt(rep.incomeFixed) + '</td><td>' + fmt(rep.incomeVar) + '</td></tr>'
@@ -1736,8 +1742,10 @@ function renderList(){
     rows.forEach(function(t){
       var typeCell;
       if(t.type === "transfer"){
-        typeCell = typeLabel(t) + ' <span class="small">[' + esc(acctLabel(t.bank || "نقدي")) + ' ' + tw("إلى", "to") + ' '
-          + (t.toOutside ? esc(tw("بره حساباتي: ", "outside: ") + t.toOutside) : esc(acctLabel(t.toBank || ""))) + ']</span>';
+        typeCell = t.fromOutside
+          ? typeLabel(t) + ' <span class="small">[' + esc(tw("من بره حساباتي: ", "from outside: ") + t.fromOutside) + ' ' + tw("إلى", "to") + ' ' + esc(acctLabel(t.toBank || "")) + ']</span>'
+          : typeLabel(t) + ' <span class="small">[' + esc(acctLabel(t.bank || "نقدي")) + ' ' + tw("إلى", "to") + ' '
+            + (t.toOutside ? esc(tw("بره حساباتي: ", "outside: ") + t.toOutside) : esc(acctLabel(t.toBank || ""))) + ']</span>';
       } else if(t.type === "collect"){
         typeCell = '<b style="color:#2e7d32">' + tw("تحصيل من حد", "Collected") + '</b>'
           + ' <span class="small">(' + tw("ناقص من ", "off ") + esc(t.category) + ')</span>'
@@ -3203,6 +3211,7 @@ function savingsDone(month){
     var t = state.transactions[i];
     if(t.type !== "transfer") continue;
     if(!(t.toBank === "كارت T" || t.toOutside)) continue;   /* الكارت أو أي مكان بره حساباتي = ادخار */
+    if(t.fromOutside) continue;           /* فلوس راجعة من بره: اتحسبت ادخار وقت ما خرجت، مش تاني */
     if(t.cardFees) continue;              /* فلوس مخصصة لمصاريف الكارت، مش ادخار */
     if(t.date.slice(0,7) !== month) continue;
     total += t.amount;
@@ -3370,6 +3379,120 @@ function cardTBalance(){
   return (ob["كارت T"] || 0) + bankNetSince("كارت T");
 }
 
+/* ==================== فلوسك بره حساباتك ==================== */
+/* حركات الفلوس اللي خرجت لمكان بره حساباتي أو رجعت منه - من المعاملات المسجلة بس، مفيش إدخال يدوي */
+function outsideMoves(){
+  var list = [];
+  (state.transactions || []).forEach(function(t){
+    if(t.type !== "transfer") return;
+    if(t.toOutside) list.push({id: t.id, date: t.date, place: t.toOutside, amount: t.amount, dir: "out", note: t.note || ""});
+    if(t.fromOutside) list.push({id: t.id, date: t.date, place: t.fromOutside, amount: t.amount, dir: "in", note: t.note || ""});
+  });
+  list.sort(function(a, b){ return a.date === b.date ? (b.id - a.id) : (a.date < b.date ? 1 : -1); });
+  return list;
+}
+/* كل مكان باسمه ورصيده: اللي راح ناقص اللي رجع */
+function outsidePlaces(){
+  var m = {}, order = [];
+  outsideMoves().forEach(function(mv){
+    if(!m[mv.place]){ m[mv.place] = {name: mv.place, sent: 0, back: 0, net: 0}; order.push(mv.place); }
+    if(mv.dir === "out"){ m[mv.place].sent += mv.amount; m[mv.place].net += mv.amount; }
+    else { m[mv.place].back += mv.amount; m[mv.place].net -= mv.amount; }
+  });
+  return order.map(function(n){ return m[n]; });
+}
+/* إجمالي اللي بره حساباتي دلوقتي */
+function outsideTotal(){
+  var total = 0;
+  outsidePlaces().forEach(function(p){ total += p.net; });
+  return total;
+}
+/* رجّع فلوس من بره حساباتي: بتزيد الحساب وتنقص المكان، ومش دخل ولا مصروف */
+function returnFromOutside(){
+  var placeEl = document.getElementById("f_ret_place");
+  var newEl = document.getElementById("f_ret_newplace");
+  var place = placeEl ? String(placeEl.value || "").trim() : "";
+  if(place === "__new__" || !place) place = newEl ? String(newEl.value || "").trim() : "";
+  if(!place){ __alertT(tw("اكتب اسم المكان اللي الفلوس راجعة منه", "Type the place the money is coming back from")); return; }
+  var destEl = document.getElementById("f_ret_dest");
+  var dest = destEl ? destEl.value : "نقدي";
+  var amount;
+  try{ amount = parseAmount(document.getElementById("f_ret_amount").value); }
+  catch(e){ __alertT(e.message); throw e; }
+  if(!(amount > 0)){ __alertT(tw("اكتب مبلغ أكبر من صفر", "Enter an amount above zero")); return; }
+  var dateEl = document.getElementById("f_ret_date");
+  var date = (dateEl && dateEl.value) || todayStr();
+  if(!validDate(date)){ __alertT(tw("التاريخ غير صالح", "Invalid date")); return; }
+  var noteEl = document.getElementById("f_ret_note");
+  var note = noteEl ? String(noteEl.value || "").trim() : "";
+  var t = {id: state.nextId++, type: "transfer", amount: amount, category: "تحويل",
+           date: date, note: note, nature: "fixed", fromOutside: place, toBank: dest};
+  state.transactions.push(t);
+  persist(); render();
+}
+function onRetPlaceChange(){
+  var el = document.getElementById("f_ret_place");
+  var w = document.getElementById("ret_new_wrap");
+  if(w) w.style.display = (el && el.value === "__new__") ? "" : "none";
+}
+/* سطر واحد في تقرير الرئيسية: إجمالي اللي بره حساباتي، بره الأرصدة */
+function renderOutsideHomeLine(){
+  var places = outsidePlaces();
+  var total = outsideTotal();
+  if(!places.length) return '';
+  return '<div class="card" style="background:#eef2f7;color:#1a1a2e">' + tw("فلوسك بره حساباتك", "Your money outside your accounts")
+    + '<div class="num">' + fmt(total) + '</div>'
+    + '<div class="sub">' + places.map(function(p){ return esc(p.name) + ' ' + fmt(p.net); }).join(' · ')
+    + '. ' + tw("مش من ضمن الأرصدة اللي فوق ومش بتتحسب في «تقدر تصرف النهاردة». التفاصيل في صفحة الادخار.",
+      "Not part of the balances above and not counted in \"you can spend today\". Details are on the savings page.") + '</div></div>';
+}
+
+/* قسم «فلوسك بره حساباتك» في صفحة الادخار */
+function renderOutsideSection(){
+  var places = outsidePlaces();
+  var total = outsideTotal();
+  var h = '<h3>' + tw("فلوسك بره حساباتك", "Your money outside your accounts") + '</h3>'
+    + '<div class="card net">' + tw("إجمالي اللي بره حساباتك", "Total outside your accounts")
+    + '<div class="num">' + fmt(total) + '</div>'
+    + '<div class="sub">' + tw("فلوس خرجت من حساباتك لمكان إنت كتبته. مش من ضمن الأرصدة اللي فوق ومش بتتحسب في «تقدر تصرف النهاردة» - دي فلوس مش في إيدك.",
+        "Money that left your accounts for a place you named. Not part of the balances above and not counted in \"you can spend today\" - it is money that is not in your hand.") + '</div></div>';
+  if(places.length){
+    h += '<div class="tablewrap"><table><tr><th>' + tw("المكان", "Place") + '</th><th>' + tw("الرصيد", "Balance") + '</th><th>' + tw("راح", "Sent") + '</th><th>' + tw("رجع", "Back") + '</th></tr>';
+    places.forEach(function(p){
+      h += '<tr><td>' + esc(p.name) + '</td><td><b>' + fmt(p.net) + '</b></td><td>' + fmt(p.sent) + '</td><td>' + fmt(p.back) + '</td></tr>';
+    });
+    h += '</table></div>';
+  } else {
+    h += '<p class="small">' + tw("لسه مفيش فلوس مسجلة بره حساباتك. لو حوّلت مبلغ لمكان بره حساباتك بيتسجل هنا لوحده.",
+      "No money recorded outside your accounts yet. If you move an amount to a place outside your accounts it shows here on its own.") + '</p>';
+  }
+  var moves = outsideMoves();
+  if(moves.length){
+    h += '<h3>' + tw("آخر الحركات بره حساباتك", "Recent moves outside your accounts") + '</h3>'
+      + '<div class="tablewrap"><table class="listtbl"><tr><th>' + tw("التاريخ", "Date") + '</th><th>' + tw("المكان", "Place") + '</th><th>' + tw("الاتجاه", "Direction") + '</th><th>' + tw("المبلغ", "Amount") + '</th></tr>';
+    moves.slice(0, 12).forEach(function(mv){
+      h += '<tr><td>' + esc(mv.date) + '</td><td>' + esc(mv.place) + '</td>'
+        + '<td>' + (mv.dir === "out" ? tw("راح", "out") : tw("رجع", "back")) + '</td>'
+        + '<td dir="ltr">' + (mv.dir === "out" ? '-' : '+') + fmt(mv.amount) + '</td></tr>';
+    });
+    h += '</table></div>';
+  }
+  var names = places.map(function(p){ return p.name; });
+  h += '<h3>' + tw("رجّع فلوس من بره حساباتك", "Bring money back from outside your accounts") + '</h3>'
+    + '<label>' + tw("منين؟", "From where?") + '</label><select id="f_ret_place" onchange="onRetPlaceChange()">'
+    + (names.length ? names.map(function(n){ return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('') : '')
+    + '<option value="__new__"' + (names.length ? '' : ' selected') + '>' + tw("مكان تاني (اكتبه)", "another place (type it)") + '</option></select>'
+    + '<div id="ret_new_wrap"' + (names.length ? ' style="display:none"' : '') + '><label>' + tw("اسم المكان:", "Place name:") + '</label><input id="f_ret_newplace" placeholder="' + tw("مثال: فوري يومي", "e.g. Fawry Yawmy") + '"></div>'
+    + '<label>' + tw("لحساب:", "Into:") + '</label><select id="f_ret_dest">' + acctOptions("نقدي") + '</select>'
+    + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_ret_amount" dir="ltr" inputmode="decimal" placeholder="500">'
+    + '<label>' + tw("التاريخ:", "Date:") + '</label><input id="f_ret_date" type="date" dir="ltr" value="' + todayStr() + '">'
+    + '<label>' + tw("ملاحظة (اختياري):", "Note (optional):") + '</label><input id="f_ret_note">'
+    + '<p><button class="main" onclick="returnFromOutside()">' + tw("سجّل الرجوع", "Record the return") + '</button></p>'
+    + '<p class="small">' + tw("المبلغ بيرجع لحسابك وبيتخصم من المكان. مش دخل ومش مصروف، ومش بيتحسب ادخار تاني.",
+      "The amount goes back into your account and comes off the place. It is not income or expense, and is not counted as savings again.") + '</p>';
+  return h;
+}
+
 function renderSavings(){
   var month = currentMonth();
   var target = state.savingsTarget > 0 ? state.savingsTarget : 0;
@@ -3407,6 +3530,7 @@ function renderSavings(){
     + '<option value="fees">' + tw("مصاريف الكارت (مش بيتحسب ادخار)", "the card's charges (not counted as savings)") + '</option>'
     + '</select>'
     + '<p class="small">' + tw("التحويل بينقص المصدر ويزود كارت T. الادخار بيتحسب في هدف الشهر، وفلوس المصاريف بتقعد في الكارت تدفع رسومه ومش بتتحسب ادخار.", "The move reduces the source and increases Card T. Savings counts toward the month's goal; charge money stays in the card to pay its fees and is not counted as savings.") + '</p>';
+  h += renderOutsideSection();
   h += '<div class="card income">' + tw("ادخرت الشهر ده", "Saved this month")
     + '<div class="num">' + fmt(saved) + ' <span style="font-size:14px;font-weight:400">/ ' + fmt(target) + '</span></div>'
     + barHtml(target > 0 ? Math.round(saved / target * 1000) / 10 : null)
@@ -3523,7 +3647,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ق", "Version 2026-12-29 Q") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 د", "Version 2026-12-29 R") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5399,6 +5523,98 @@ if(location.search.indexOf("selftest") >= 0){
       eq(rep.expense, 0);                      /* مش مصروف */
       eq(rep.income, 0);                       /* ومش دخل */
       eq(savingsDone(currentMonth()), 500000);
+    });
+    t("outside: money sent to Fawry shows as a place and a total, and stays out of spendable", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 2000000, "كارت T": 500023}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 500000, category: "تحويل",
+        date: todayStr(), note: "فوري يومي", nature: "fixed", bank: "كارت T", toOutside: "فوري يومي"});
+      var ps = outsidePlaces();
+      eq(ps.length, 1);
+      eq(ps[0].name, "فوري يومي");
+      eq(ps[0].net, 500000);
+      eq(ps[0].sent, 500000);
+      eq(ps[0].back, 0);
+      eq(outsideTotal(), 500000);
+      eq(bankBalances()["كارت T"], 23);
+      eq(spendableToday().cash, 2000000);          /* بره حساباتي مش من ضمن اللي تقدر تصرفه */
+      eq(balanceAt(currentMonth()), 2000023);      /* الأرصدة اللي فاضلة في حساباته */
+      eq(monthReport(currentMonth()).expense, 0);
+      eq(monthReport(currentMonth()).income, 0);
+    });
+    t("outside: bringing money back takes it off the place and puts it in the account", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 2000000}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 500000, category: "تحويل",
+        date: todayStr(), note: "فوري يومي", nature: "fixed", bank: "بنك A", toOutside: "فوري يومي"});
+      eq(bankBalances()["بنك A"], 1500000);
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 200000, category: "تحويل",
+        date: todayStr(), note: "رجوع", nature: "fixed", fromOutside: "فوري يومي", toBank: "بنك A"});
+      var ps = outsidePlaces();
+      eq(ps[0].net, 300000);
+      eq(ps[0].back, 200000);
+      eq(outsideTotal(), 300000);
+      eq(bankBalances()["بنك A"], 1700000);        /* رجع للإيد */
+      eq(bankBalances()["نقدي"] || 0, 0);           /* ومفيش خصم من جيب تاني */
+      eq(balanceAt(currentMonth()), 1700000);
+      eq(spendableToday().cash, 1700000);
+      eq(monthReport(currentMonth()).income, 0);   /* مش دخل */
+      eq(monthReport(currentMonth()).expense, 0);  /* ومش مصروف */
+      eq(savingsDone(currentMonth()), 500000);     /* مش ادخار مكرر */
+    });
+    t("outside: a return into cash adds to cash and not to any other pocket", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"نقدي": 100000, "بنك C": 0}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 60000, category: "تحويل",
+        date: todayStr(), note: "فوري يومي", nature: "fixed", bank: "نقدي", toOutside: "فوري يومي"});
+      eq(bankBalances()["نقدي"], 40000);
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 60000, category: "تحويل",
+        date: todayStr(), note: "رجوع", nature: "fixed", fromOutside: "فوري يومي", toBank: "نقدي"});
+      eq(bankBalances()["نقدي"], 100000);
+      eq(outsideTotal(), 0);
+    });
+    t("outside: two places add up and the total is their sum", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 3000000}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 500000, category: "تحويل",
+        date: todayStr(), note: "", nature: "fixed", bank: "بنك A", toOutside: "فوري يومي"});
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 120000, category: "تحويل",
+        date: todayStr(), note: "", nature: "fixed", bank: "بنك A", toOutside: "محفظة"});
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 20000, category: "تحويل",
+        date: todayStr(), note: "", nature: "fixed", fromOutside: "فوري يومي", toBank: "بنك A"});
+      var ps = outsidePlaces();
+      eq(ps.length, 2);
+      eq(ps[0].name, "فوري يومي");
+      eq(ps[0].net, 480000);
+      eq(ps[1].net, 120000);
+      eq(outsideTotal(), 600000);
+      eq(bankBalances()["بنك A"], 2400000);
+      eq(outsideMoves().length, 3);
+      eq(outsideMoves()[0].dir, "in");              /* الأحدث فوق */
+    });
+    t("outside: the savings page and the home report show the total and the places", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"كارت T": 500023}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 500000, category: "تحويل",
+        date: todayStr(), note: "", nature: "fixed", bank: "كارت T", toOutside: "فوري يومي"});
+      var h = renderSavings();
+      if(h.indexOf("فلوسك بره حساباتك") < 0) throw new Error("savings page missing the outside section");
+      if(h.indexOf("فوري يومي") < 0) throw new Error("savings page missing the place name");
+      if(h.indexOf("5,000.00") < 0) throw new Error("savings page missing the total");
+      if(h.indexOf("رجّع فلوس من بره حساباتك") < 0) throw new Error("savings page missing the return form");
+      var hh = renderHome();
+      if(hh.indexOf("فلوسك بره حساباتك") < 0) throw new Error("home report missing the outside line");
+      if(hh.indexOf("5,000.00") < 0) throw new Error("home report missing the outside total");
+      state.lang = "en";
+      var he = renderSavings();
+      if(he.indexOf("Your money outside your accounts") < 0) throw new Error("english savings page missing the section");
+      var heh = renderHome();
+      if(heh.indexOf("Your money outside your accounts") < 0) throw new Error("english home report missing the line");
     });
     t("fees: a fee leaves the account, lands in expenses once, and is totalled", function(){
       reset(); state.lang = "ar";
