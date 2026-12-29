@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ط</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ي</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -116,8 +116,8 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 var KEY = "masrofat_v1";
 var DEFAULT_EXPENSE = ["أكل ومشروبات","مواصلات","سكن","فواتير","صحة","تسوق","ترفيه","تعليم","التزامات","دخان","ادخار","أخرى"];
 var DEFAULT_INCOME = ["راتب","دخل إضافي","هدية","أخرى"];
-var TYPE_LABELS = {income:"دخل", expense:"مصروف"};
-function typeLabel(t){ return t && t.type === "transfer" ? tw("تحويل", "Transfer") : TYPE_LABELS[t.type]; }
+var TYPE_LABELS = {income:"دخل", expense:"مصروف", collect:"تحصيل من حد"};
+function typeLabel(t){ return t && t.type === "transfer" ? tw("تحويل", "Transfer") : (t && t.type === "collect" ? tw("تحصيل من حد", "Collected") : TYPE_LABELS[t.type]); }
 var NATURE_LABELS = {fixed:"ثابت", variable:"متغير"};
 var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"ادخار"};
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings"};
@@ -520,9 +520,10 @@ function esc(s){
 function getOrCreateCategory(name, type){
   name = name.trim();
   if(!name) throw new Error("اسم الفئة فاضي");
-  if(state.categories[type].indexOf(name) < 0){
-    state.categories[type].push(name);
-    if(type === "expense" && !state.groups[name]) state.groups[name] = "needs";
+  var bucket = (type === "collect") ? "expense" : type;   /* التحصيل بيخص فئة مصروف */
+  if(state.categories[bucket].indexOf(name) < 0){
+    state.categories[bucket].push(name);
+    if(bucket === "expense" && !state.groups[name]) state.groups[name] = "needs";
   }
   return name;
 }
@@ -587,7 +588,7 @@ function removeBudget(category, month){
 }
 
 function monthReport(month){
-  var income = 0, expense = 0, count = 0;
+  var income = 0, expense = 0, count = 0, collect = 0, collectFixed = 0, collectVar = 0;
   var incomeFixed = 0, incomeVar = 0, expenseFixed = 0, expenseVar = 0;
   var byCat = {};
   for(var i=0;i<state.transactions.length;i++){
@@ -601,6 +602,11 @@ function monthReport(month){
       expense += t.amount;
       byCat[t.category] = (byCat[t.category]||0) + t.amount;
       if(t.nature === "fixed") expenseFixed += t.amount; else expenseVar += t.amount;
+    } else if(t.type === "collect") {
+      /* فلوس رجعت من حد: بتنقص المصروف ومابتزيدش الدخل */
+      collect += t.amount;
+      byCat[t.category] = (byCat[t.category]||0) - t.amount;
+      if(t.nature === "fixed") collectFixed += t.amount; else collectVar += t.amount;
     }
   }
   var budgets = state.budgets[month] || {};
@@ -614,9 +620,10 @@ function monthReport(month){
     var pct = budget ? Math.round(spent / budget * 1000) / 10 : null;
     return {name:name, spent:spent, budget:budget, remaining:remaining, pct:pct};
   });
-  return {income:income, expense:expense, net:income-expense,
+  var expenseNet = expense - collect;
+  return {income:income, expense:expenseNet, expenseGross:expense, collect:collect, net:income-expenseNet,
           incomeFixed:incomeFixed, incomeVar:incomeVar,
-          expenseFixed:expenseFixed, expenseVar:expenseVar,
+          expenseFixed:expenseFixed - collectFixed, expenseVar:expenseVar - collectVar,
           categories:categories, count:count};
 }
 
@@ -634,7 +641,7 @@ function openingBalance(month){
     var tm = t.date.slice(0,7);
     if(since && tm < since) continue;
     if(t.type === "transfer") continue;
-    if(tm < month) bal += (t.type === "income" ? t.amount : -t.amount);
+    if(tm < month) bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount);
   }
   return bal;
 }
@@ -648,7 +655,7 @@ function bankBalances(){
   var other = 0;
   state.transactions.forEach(function(t){
     if(since && t.date.slice(0,7) < since) return;
-    var signed = t.type === "income" ? t.amount : -t.amount;
+    var signed = (t.type === "income" || t.type === "collect") ? t.amount : -t.amount;
     if(t.bank) res[t.bank] = (res[t.bank] || 0) + signed;
     else other += signed;
     if(t.toBank) res[t.toBank] = (res[t.toBank] || 0) + t.amount;
@@ -666,7 +673,7 @@ function bankNetSince(bank){
     if(t.toBank === bank) net += t.amount;
     var b = t.bank || "نقدي";
     if(b !== bank) return;
-    net += t.type === "income" ? t.amount : -t.amount;
+    net += (t.type === "income" || t.type === "collect") ? t.amount : -t.amount;
   });
   return net;
 }
@@ -812,11 +819,11 @@ function weekReport(todayIso){
     var tr = state.transactions[i];
     if(tr.date >= startCur && tr.date <= todayIso){
       cur.count++;
-      if(tr.type === "expense") cur.expense += tr.amount; else if(tr.type === "income") cur.income += tr.amount;
+      if(tr.type === "expense") cur.expense += tr.amount; else if(tr.type === "income") cur.income += tr.amount; else if(tr.type === "collect") cur.expense -= tr.amount;
       cur.items.push(tr);
     } else if(tr.date >= startPrev && tr.date < startCur){
       prev.count++;
-      if(tr.type === "expense") prev.expense += tr.amount;
+      if(tr.type === "expense") prev.expense += tr.amount; else if(tr.type === "collect") prev.expense -= tr.amount;
     }
   }
   cur.items.sort(function(a,b){ return a.date === b.date ? b.id - a.id : (a.date < b.date ? 1 : -1); });
@@ -1308,7 +1315,7 @@ function spendBreakdownHtml(s){
 }
 /* حركة النهاردة: صرفت/دخل، وفاضل من نصيب اليوم، وإيه اللي بيحصل للأيام الجاية */
 function spendTodayLine(s){
-  var today = todayStr(), spent = 0, income = 0;
+  var today = todayStr(), spent = 0, income = 0, back = 0;
   state.transactions.forEach(function(t){
     if(t.date !== today) return;
     if(t.type === "transfer") return;            /* تحويل بين حسابين: مش دخل ومش مصروف */
@@ -1317,6 +1324,8 @@ function spendTodayLine(s){
       spent += t.amount;
     } else if(t.type === "income"){
       income += t.amount;
+    } else if(t.type === "collect"){
+      back += t.amount;                          /* فلوس رجعت لك: مش دخل، والفلوس نفسها بترجع في الرصيد */
     }
   });
   var days = s.days;
@@ -1324,13 +1333,14 @@ function spendTodayLine(s){
   var share = days > 0 ? Math.floor(pool / days) : 0;
   var rest = share - spent;
   var next = days > 1 ? Math.floor(pool / (days - 1)) : pool;
-  return {spent: spent, income: income, share: share, rest: rest, next: next, days: days, pool: pool};
+  return {spent: spent, income: income, back: back, share: share, rest: rest, next: next, days: days, pool: pool};
 }
 function spendTodayText(s){
   var t = spendTodayLine(s);
   var parts = [];
   if(t.spent > 0) parts.push(tw("صرفت النهاردة " + numIso(fmt(t.spent)), "spent today " + numIso(fmt(t.spent))));
   if(t.income > 0) parts.push(tw("دخل النهاردة " + numIso(fmt(t.income)), "came in today " + numIso(fmt(t.income))));
+  if(t.back > 0) parts.push(tw("رجع لك النهاردة " + numIso(fmt(t.back)), "paid back to you today " + numIso(fmt(t.back))));
   if(!parts.length) parts.push(tw("مصرفتش حاجة النهاردة", "nothing spent today"));
   if(t.rest >= 0){
     parts.push(tw("فاضل " + numIso(fmt(t.rest)) + " للنهاردة", numIso(fmt(t.rest)) + " left for today"));
@@ -1386,7 +1396,9 @@ function renderHome(){
     + '<div class="cards">'
     + '<div class="card income">إجمالي الدخل<div class="num">' + fmt(totalIncome) + '</div>'
     + '<div class="sub">مرحّل من الشهور السابقة ' + fmt(opening) + ' + دخل الشهر ' + fmt(rep.income) + '</div></div>'
-    + '<div class="card expense">إجمالي المصروفات<div class="num">' + fmt(rep.expense) + '</div></div>'
+    + '<div class="card expense">إجمالي المصروفات<div class="num">' + fmt(rep.expense) + '</div>'
+    + (rep.collect > 0 ? '<div class="sub">ناقص تحصيلات ' + fmt(rep.collect) + ' (المصروف قبلها ' + fmt(rep.expenseGross) + ')</div>' : '')
+    + '</div>'
     + '<div class="card net">الصافي (رصيد آخر الشهر)<div class="num">' + fmt(closing) + '</div>'
     + '<div class="sub">إجمالي الدخل - إجمالي المصروفات</div></div>'
     + '</div>'
@@ -1395,6 +1407,7 @@ function renderHome(){
     + '<tr><th></th><th>ثابت</th><th>متغير</th></tr>'
     + '<tr><td>الدخل</td><td>' + fmt(rep.incomeFixed) + '</td><td>' + fmt(rep.incomeVar) + '</td></tr>'
     + '<tr><td>المصروفات</td><td>' + fmt(rep.expenseFixed) + '</td><td>' + fmt(rep.expenseVar) + '</td></tr>'
+    + (rep.collect > 0 ? '<tr><td>ناقص تحصيلات</td><td>—</td><td>-' + fmt(rep.collect) + '</td></tr>' : '')
     + '</table></div>';
   var incRows = monthIncomeRows(homeMonth);
   if(incRows.length){
@@ -1464,7 +1477,9 @@ function renderAdd(){
     + '<label>النوع</label>'
     + '<select id="f_type" onchange="onTypeChange()">'
     + '<option value="expense"' + (type==="expense"?" selected":"") + '>مصروف</option>'
-    + '<option value="income"' + (type==="income"?" selected":"") + '>دخل</option></select>'
+    + '<option value="income"' + (type==="income"?" selected":"") + '>دخل</option>'
+    + '<option value="collect"' + (type==="collect"?" selected":"") + '>تحصيل من حد (فلوس رجعت لك)</option></select>'
+    + '<p class="small">«تحصيل من حد» بيقلل مصروف الفئة اللي تختارها، ومش بيتحسب دخل، والفلوس بترجع في الحساب اللي تختاره.</p>'
     + '<label>ثابت ولا متغير؟ (ثابت: مثل المرتب والإيجار)</label>'
     + '<select id="f_nature">'
     + '<option value="variable"' + (t && t.nature==="fixed" ? "" : " selected") + '>متغير</option>'
@@ -1511,6 +1526,7 @@ function renderAdd(){
 
 function fillCats(){
   var type = document.getElementById("f_type").value;
+  if(type === "collect") type = "expense";   /* فئات التحصيل هي فئات المصروف */
   var dl = document.getElementById("cats");
   dl.innerHTML = state.categories[type].slice().sort().map(function(n){
     return '<option value="' + esc(n) + '">';
@@ -1570,6 +1586,10 @@ function renderList(){
       var typeCell;
       if(t.type === "transfer"){
         typeCell = typeLabel(t) + ' <span class="small">[' + esc(t.bank || "نقدي") + ' ' + tw("إلى", "to") + ' ' + esc(t.toBank || "") + ']</span>';
+      } else if(t.type === "collect"){
+        typeCell = '<b style="color:#2e7d32">' + tw("تحصيل من حد", "Collected") + '</b>'
+          + ' <span class="small">(' + tw("ناقص من ", "off ") + esc(t.category) + ')</span>'
+          + (t.bank ? ' <span class="small">[' + esc(t.bank) + ']</span>' : '');
       } else {
         typeCell = TYPE_LABELS[t.type]
           + ' <span class="small">(' + (NATURE_LABELS[t.nature] || 'متغير') + ')</span>'
@@ -3350,7 +3370,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ط", "Version 2026-12-29 T") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ي", "Version 2026-12-29 Y") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5171,6 +5191,30 @@ if(location.search.indexOf("selftest") >= 0){
                  date: todayStr(), note: "", nature: "fixed", toBank: "بنك C", bank: "بنك A"};
       state.transactions.push(tr2);
       eq(savingsDone(currentMonth()), 500000);
+    });
+    t("collect: money paid back lowers the month's expense and is never income", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 1000000}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      addTransaction("expense", 100000, "أكل ومشروبات", todayStr(), "عزومة", "variable").bank = "بنك A";
+      var c = addTransaction("collect", 30000, "أكل ومشروبات", todayStr(), "رجّعها", "variable");
+      c.bank = "بنك A";
+      var rep = monthReport(currentMonth());
+      eq(rep.income, 0);                       /* مش دخل */
+      eq(rep.expenseGross, 100000);
+      eq(rep.collect, 30000);
+      eq(rep.expense, 70000);                  /* المصروف الصافي */
+      var cat = rep.categories.filter(function(x){ return x.name === "أكل ومشروبات"; })[0];
+      eq(cat.spent, 70000);
+      eq(bankBalances()["بنك A"], 930000);     /* الفلوس رجعت في الحساب */
+      var s = spendableToday();
+      eq(s.cash, 930000);
+      eq(spendTodayLine(s).income, 0);
+      eq(spendTodayLine(s).back, 30000);
+      eq(typeLabel(c), "تحصيل من حد");
+      view = "home"; render();
+      eq(document.body.textContent.indexOf("ناقص تحصيلات") >= 0, true);
+      eq(document.body.textContent.indexOf("رجع لك النهاردة") >= 0, true);
     });
     t("income: the month's income is the income rows only, and they are listed", function(){
       reset(); state.lang = "ar";
