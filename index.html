@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 و</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ز</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3008,11 +3008,32 @@ function savingsDone(month){
   for(var i=0;i<state.transactions.length;i++){
     var t = state.transactions[i];
     if(t.type !== "transfer" || t.toBank !== "كارت T") continue;
+    if(t.cardFees) continue;              /* فلوس مخصصة لمصاريف الكارت، مش ادخار */
     if(t.date.slice(0,7) !== month) continue;
     total += t.amount;
   }
   return total;
 }
+/* فلوس اتحوّلت للكارت عشان تدفع رسومه */
+function cardFeesFunded(){
+  var t = 0;
+  (state.transactions || []).forEach(function(x){
+    if(x.type === "transfer" && x.cardFees === true && x.toBank === "كارت T") t += x.amount;
+  });
+  return t;
+}
+/* اللي اتصرف فعلاً من الكارت (الرسوم) */
+function cardFeesSpent(){
+  var t = 0;
+  (state.transactions || []).forEach(function(x){
+    if(x.type !== "expense") return;
+    if(x.bank !== "كارت T") return;
+    if(x.cardFees) return;
+    t += x.amount;
+  });
+  return t;
+}
+function cardFeesLeft(){ return Math.max(0, cardFeesFunded() - cardFeesSpent()); }
 
 function savingsTotal(){
   var total = 0;
@@ -3126,13 +3147,26 @@ function leftoverForecast(month){
 function transferToCardT(){
   var amtEl = document.getElementById("f_transfer_amt");
   var srcEl = document.getElementById("f_transfer_src");
+  var kindEl = document.getElementById("f_transfer_kind");
   var amount;
   try{ amount = parseAmount(amtEl ? amtEl.value : ""); }
   catch(e){ __alertT(e.message); throw e; }
-  var t = addTransaction("expense", amount, "ادخار", todayStr(), "تحويل لكارت T", "fixed");
+  if(!(amount > 0)){ __alertT(tw("اكتب مبلغ أكبر من صفر", "Enter an amount above zero")); return; }
   var b = srcEl ? srcEl.value : "";
-  if(b) t.bank = b;
-  t.toBank = "كارت T";
+  var kind = kindEl ? kindEl.value : "savings";
+  var t;
+  if(kind === "fees"){
+    /* فلوس بتتحط في الكارت عشان تدفع رسومه: بتنزل من الإيد مرة واحدة، ومش ادخار */
+    t = {id: state.nextId++, type: "transfer", amount: amount, category: "تحويل",
+         date: todayStr(), note: tw("مصاريف الكارت", "card charges"), nature: "fixed",
+         toBank: "كارت T", cardFees: true};
+    if(b) t.bank = b;
+    state.transactions.push(t);
+  } else {
+    t = addTransaction("expense", amount, "ادخار", todayStr(), "تحويل لكارت T", "fixed");
+    if(b) t.bank = b;
+    t.toBank = "كارت T";
+  }
   persist(); render();
 }
 
@@ -3156,6 +3190,12 @@ function renderSavings(){
     sub = tw("حدّد هدفك الشهري تحت", "Set your monthly target below");
   }
   var h = '<h1>' + tw("الادخار", "Savings") + '</h1>';
+  var feePot = cardFeesLeft();
+  if(feePot > 0){
+    h += '<div class="card" style="background:#eef2f7;color:#1a1a2e">' + tw("في الكارت للمصاريف", "In the card for charges")
+      + '<div class="num">' + fmt(feePot) + '</div>'
+      + '<div class="sub">' + tw("فلوس اتحوّلت للكارت عشان تدفع رسومه، مش محسوبة ادخار.", "Money moved to the card to pay its charges, not counted as savings.") + '</div></div>';
+  }
   h += '<div class="card net">' + tw("رصيد كارت T", "Card T balance")
     + '<div class="num">' + fmt(cardTBalance()) + '</div>'
     + '<div class="sub">' + tw("كارت بعيد عن البنوك والكاش، للادخار بس", "a card kept away from banks and cash, for savings only") + '</div></div>'
@@ -3166,7 +3206,12 @@ function renderSavings(){
     + '<option value="بنك A">' + tw("من بنك A", "from Bank A") + '</option>'
     + '<option value="بنك C">' + tw("من بنك C", "from Bank C") + '</option>' + customAcctOptions("") + '</select>'
     + '<button type="button" onclick="transferToCardT()">' + tw("حوّل", "Move") + '</button></div>'
-    + '<p class="small">' + tw("التحويل بينقص المصدر ويزود كارت T، ويتسجل كادخار في نفس الوقت.", "The move reduces the source, increases Card T, and is recorded as savings at the same time.") + '</p>';
+    + '<label>' + tw("المبلغ ده لإيه؟", "What is this money for?") + '</label>'
+    + '<select id="f_transfer_kind">'
+    + '<option value="savings" selected>' + tw("ادخار (بيتحسب في هدف الشهر)", "savings (counts toward this month's goal)") + '</option>'
+    + '<option value="fees">' + tw("مصاريف الكارت (مش بيتحسب ادخار)", "the card's charges (not counted as savings)") + '</option>'
+    + '</select>'
+    + '<p class="small">' + tw("التحويل بينقص المصدر ويزود كارت T. الادخار بيتحسب في هدف الشهر، وفلوس المصاريف بتقعد في الكارت تدفع رسومه ومش بتتحسب ادخار.", "The move reduces the source and increases Card T. Savings counts toward the month's goal; charge money stays in the card to pay its fees and is not counted as savings.") + '</p>';
   h += '<div class="card income">' + tw("ادخرت الشهر ده", "Saved this month")
     + '<div class="num">' + fmt(saved) + ' <span style="font-size:14px;font-weight:400">/ ' + fmt(target) + '</span></div>'
     + barHtml(target > 0 ? Math.round(saved / target * 1000) / 10 : null)
@@ -3283,7 +3328,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 و", "Version 2026-12-29 W") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ز", "Version 2026-12-29 Z") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5049,6 +5094,26 @@ if(location.search.indexOf("selftest") >= 0){
       eq(rows[0].id, c.id);
       eq(rows[1].id, b.id);
       eq(rows[2].id, a.id);
+    });
+    t("savings: money moved to the card for its charges is not counted as savings", function(){
+      reset();
+      state.openingBalances = {"بنك A": 2000000}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 500000; state.recurring = []; state.bills = [];
+      var s1 = addTransaction("expense", 500000, "ادخار", todayStr(), "تحويل لكارت T", "fixed");
+      s1.bank = "بنك A"; s1.toBank = "كارت T";
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 94800, category: "تحويل",
+        date: todayStr(), note: "مصاريف الكارت", nature: "fixed", toBank: "كارت T", bank: "بنك A", cardFees: true});
+      var s = spendableToday();
+      eq(savingsDone(currentMonth()), 500000);      /* المصاريف مش ادخار */
+      eq(cardFeesLeft(), 94800);
+      eq(s.goal, 0);
+      eq(s.cash, 2000000 - 500000 - 94800);         /* الفلوس نزلت من الإيد مرة واحدة */
+      eq(s.left, s.cash);
+      var fee = addTransaction("expense", 7900, "أخرى", todayStr(), "رسوم كارت T", "fixed");
+      fee.bank = "كارت T";
+      eq(cardFeesLeft(), 94800 - 7900);
+      eq(spendableToday().left, s.left);            /* ومش بتنزل من الرقم تاني */
+      eq(savingsDone(currentMonth()), 500000);
     });
     t("commitments: a recurring item paid from كارت T is not taken from the spendable pool", function(){
       reset();
