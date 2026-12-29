@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v93</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v94</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2808,12 +2808,22 @@ function rhythmReport(month, todayIso){
   var byCat = {};
   var small = {count: 0, total: 0};
   state.transactions.forEach(function(t){
-    if(t.type !== "expense" || t.date.slice(0,7) !== month || t.date > todayIso) return;
-    spent += t.amount; count++;
+    if(t.date.slice(0,7) !== month || t.date > todayIso) return;
+    var isExp = t.type === "expense";
+    var fee = feeOf(t);
+    if(!isExp && !fee) return;
     var wd = new Date(t.date + "T00:00:00").getDay();
-    byWeekday[wd] = (byWeekday[wd] || 0) + t.amount;
-    byCat[t.category] = (byCat[t.category] || 0) + t.amount;
-    if(t.amount <= 10000){ small.count++; small.total += t.amount; }
+    if(isExp){
+      spent += t.amount; count++;
+      byWeekday[wd] = (byWeekday[wd] || 0) + t.amount;
+      byCat[t.category] = (byCat[t.category] || 0) + t.amount;
+      if(t.amount <= 10000){ small.count++; small.total += t.amount + fee; }
+    }
+    if(fee){
+      spent += fee;
+      byWeekday[wd] = (byWeekday[wd] || 0) + fee;
+      byCat["رسوم"] = (byCat["رسوم"] || 0) + fee;
+    }
   });
   var dailyAvg = elapsed ? Math.round(spent / elapsed) : 0;
   var forecast = dailyAvg * dim;
@@ -2824,9 +2834,13 @@ function rhythmReport(month, todayIso){
   for(var k = 0; k < 3; k++){
     var s2 = 0, tot2 = 0, any = false;
     state.transactions.forEach(function(t){
-      if(t.type !== "expense" || t.date.slice(0,7) !== m2) return;
-      any = true; tot2 += t.amount;
-      if(parseInt(t.date.slice(8,10), 10) <= elapsed) s2 += t.amount;
+      if(t.date.slice(0,7) !== m2) return;
+      var fee2 = feeOf(t);
+      if(t.type !== "expense" && !fee2) return;
+      any = true;
+      var amt2 = (t.type === "expense" ? t.amount : 0) + fee2;
+      tot2 += amt2;
+      if(parseInt(t.date.slice(8,10), 10) <= elapsed) s2 += amt2;
     });
     if(any){ prevSameDay.push(s2); prevTotals.push(tot2); }
     m2 = prevNext(m2)[0];
@@ -2845,8 +2859,10 @@ function rhythmReport(month, todayIso){
   var prevMonth = prevNext(month)[0];
   var prevCat = {};
   state.transactions.forEach(function(t){
-    if(t.type !== "expense" || t.date.slice(0,7) !== prevMonth) return;
-    prevCat[t.category] = (prevCat[t.category] || 0) + t.amount;
+    if(t.date.slice(0,7) !== prevMonth) return;
+    if(t.type === "expense") prevCat[t.category] = (prevCat[t.category] || 0) + t.amount;
+    var fee3 = feeOf(t);
+    if(fee3) prevCat["رسوم"] = (prevCat["رسوم"] || 0) + fee3;
   });
   var growth = [];
   var names = {};
@@ -4029,7 +4045,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v93", "Version 2026-12-29 · v93") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v94", "Version 2026-12-29 · v94") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4890,6 +4906,25 @@ if(location.search.indexOf("selftest") >= 0){
       var r = rhythmReport("2026-12", "2026-12-05");
       eq(r.spent, 0);
       eq(r.count, 0);
+    });
+    t("rhythm counts fees like the home table", function(){
+      reset();
+      var e = addTransaction("expense", 10000, "أكل ومشروبات", "2026-12-29", "");
+      e.fee = 50;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 30000, category: "تحويل",
+        date: "2026-12-29", note: "", nature: "fixed", toBank: "نقدي", fee: 50});
+      var r = rhythmReport("2026-12", "2026-12-29");
+      eq(r.spent, 10100);                 /* 100 + 0.50 + 0.50 */
+      eq(r.count, 1);                     /* التحويل مش معاملة مصروف */
+      eq(r.growth.filter(function(g){ return g.name === "رسوم"; })[0].cur, 100);
+      eq(r.small.count, 1);
+      eq(r.small.total, 10050);           /* المصروف الصغير + رسومه */
+      eq(monthReport("2026-12").categories.filter(function(c){ return c.name === "رسوم"; })[0].spent, 100);
+      var pv = addTransaction("expense", 20000, "مواصلات", "2026-11-10", "");
+      pv.fee = 100;
+      var r2 = rhythmReport("2026-12", "2026-12-31");
+      eq(r2.growth.filter(function(g){ return g.name === "رسوم"; })[0].prev, 100);
+      eq(r2.avgTotal, 20100);             /* إجمالي الشهر اللي فات + رسومه */
     });
 
 
