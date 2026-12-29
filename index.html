@@ -31,7 +31,11 @@ th { background:#eef1f5; }
 .card { flex:1; border-radius:8px; padding:14px; color:#fff; }
 .income { background:#2e7d32; } .expense { background:#c62828; } .net { background:#1565c0; }
 .card .num { font-size:21px; font-weight:bold; direction:ltr; text-align:right; margin-top:6px; }
-.card .sub { font-size:12px; opacity:.9; margin-top:4px; }
+.card .sub { font-size:12px; opacity:.95; margin-top:4px; }
+.card .num, .card .sub { color:#fff; }                    /* النص على الكروت الملوّنة أبيض صريح */
+.card.light, .card.light .num, .card.light .sub { color:#1a1a2e; }   /* الكروت الفاتحة نصها غامق */
+.card .tag { opacity:1; display:block; margin-top:8px; padding:5px 8px; border-radius:6px;
+             background:rgba(255,255,255,.22); color:#fff; font-size:12px; line-height:1.6; }
 .bar { background:#eee; border-radius:4px; height:8px; width:100%; margin-top:4px; min-width:60px; }
 .bar > div { height:8px; border-radius:4px; background:#2e7d32; }
 .bar > div.over { background:#c62828; }
@@ -72,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v77</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v78</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1029,7 +1033,7 @@ function renderBankBreakdown(){
   var since = state.openingSince || homeMonth;
   var h = '';
   if(hasBanks || Object.keys(ob).length){
-    h += '<div class="card" style="background:#eef2f7;color:#1a1a2e"><div class="sub">الرصيد الحالي لكل بنك (رصيد البداية + معاملاته من أول ' + esc(since) + '): ' + parts.join(' · ') + '</div></div>';
+    h += '<div class="card light" style="background:#eef2f7;color:#1a1a2e"><div class="sub">الرصيد الحالي لكل بنك (رصيد البداية + معاملاته من أول ' + esc(since) + '): ' + parts.join(' · ') + '</div></div>';
   }
   h += '<details><summary class="small">رصيد البداية لكل بنك</summary>'
     + '<label>شهر بداية التتبع</label><input id="obSince" type="month" dir="ltr" value="' + esc(since) + '">'
@@ -1350,7 +1354,7 @@ function renderBillsSection(){
                  : src === "override" ? tw("المبلغ اللي كتبته", "the amount you set")
                  : src === "base" ? tw("تقديرك الأول", "your first estimate")
                  : tw("مفيش تقدير", "no estimate");
-      h += '<div class="card" style="background:#eef2f7;color:#1a1a2e;margin-bottom:8px">'
+      h += '<div class="card light" style="background:#eef2f7;color:#1a1a2e;margin-bottom:8px">'
         + '<div style="font-weight:700">' + esc(b.name) + ' <span class="small">(' + tw("يوم " + b.day, "day " + b.day) + ')</span></div>';
       if(act){
         h += '<div class="small" style="color:#2e7d32"><b>' + tw("الشهر ده اتسجلت: " + fmt(act.amount), "Recorded this month: " + fmt(act.amount)) + '</b></div>';
@@ -3154,7 +3158,7 @@ function renderDebts(){
     + (function(){
       var q = debtInterestSummary();
       if(!q.any) return '';
-      return '<div class="card" id="int_summary" style="background:#b45309;color:#fff">' + tw("الفايدة اللي لسه عليك", "Interest you still owe") + '<div class="num">' + fmt(q.total) + '</div>'
+      return '<div class="card" id="int_summary" style="background:#8a4300;color:#fff">' + tw("الفايدة اللي لسه عليك", "Interest you still owe") + '<div class="num">' + fmt(q.total) + '</div>'
         + '<div class="sub">' + tw("فايدة الأقساط الباقية (القسط × الأقساط الباقية - المتبقي) + فايدة الكروت اللي لسه عليك. بتزيد لما تدوس «زودت فايدة». للعرض بس.", "Interest in the installments left (installment x installments left - remaining) plus card interest you still owe. Goes up when you add card interest. Display only.") + '</div>'
         + (q.cardCount ? '<div class="sub">' + tw("الكروت: بنحسب إن الدفعات بتسدد الفايدة الأول.", "Cards: payments are assumed to clear interest first.") + '</div>' : '')
         + '</div>';
@@ -3168,7 +3172,7 @@ function renderDebts(){
   function row(d){
     var rem = debtRemaining(d), isLent = d.type === "lent", isCard = d.type === "card";
     var due = debtDue(d), paidM = debtPaidSum(d, month), intSum = debtInterestSum(d);
-    var c = '<div class="card" style="background:#eef2f7;color:#1a1a2e;margin-bottom:10px"><div style="font-weight:700">' + esc(d.name) + ' <span class="small">(' + debtTypeLabel(d.type) + ')</span></div>'
+    var c = '<div class="card light" style="background:#eef2f7;color:#1a1a2e;margin-bottom:10px"><div style="font-weight:700">' + esc(d.name) + ' <span class="small">(' + debtTypeLabel(d.type) + ')</span></div>'
       + '<div>' + tw("المتبقي: ", "Remaining: ") + '<b>' + fmt(rem) + '</b> ' + tw("من ", "of ") + fmt(d.total + (isLent ? 0 : intSum)) + '</div>';
     if(!isLent){
       c += '<div class="small">' + tw("دفعة الشهر ده: ", "This month's payment: ") + fmt(paidM)
@@ -3402,7 +3406,7 @@ function goalCard(key, rate){
   var goals = state.goals || {};
   var amount = goals[key] || 0;
   var title = key === "car" ? tw("عربية", "Car") : tw("شقة", "Apartment");
-  var h = '<div class="card" style="background:#eef2f7;color:#1a1a2e"><div class="t" style="font-weight:700;margin-bottom:6px">' + title + '</div>';
+  var h = '<div class="card light" style="background:#eef2f7;color:#1a1a2e"><div class="t" style="font-weight:700;margin-bottom:6px">' + title + '</div>';
   h += '<label>' + tw("مبلغ الهدف (بالجنيه):", "Goal amount (EGP):") + '</label>'
     + '<div style="display:flex;gap:8px;align-items:center">'
     + '<input id="f_goal_' + key + '" dir="ltr" inputmode="decimal" value="' + (amount ? (amount/100) : '') + '" style="flex:1">'
@@ -3536,8 +3540,9 @@ function renderSavings(){
       + '<div class="sub">' + tw("حساب ادخار: بره فلوس الصرف اليومي، وبيتحسب في الادخار.", "A savings account: kept out of your daily spending money and counted as savings.") + '</div>';
     var feePot = cardFeesLeft(k);
     if(feePot > 0){
-      h += '<div class="sub" style="margin-top:6px;color:#b45309">' + tw("منه للمصاريف: ", "For charges: ") + fmt(feePot)
-        + ' (' + cardFeesMoves(k).map(function(x){ return esc(x.date) + ' ' + fmt(x.amount); }).join(' · ') + ')'
+      var fm = cardFeesMoves(k);
+      h += '<div class="sub tag">' + tw("منه للمصاريف: ", "For charges: ") + fmt(feePot)
+        + ' (' + (fm.length > 1 ? tw("حركات ", "moves ") : tw("حركة ", "move ")) + fm.map(function(x){ return esc(x.date); }).join(' · ') + ')'
         + tw(" - مش محسوب ادخار.", " - not counted as savings.") + '</div>';
     }
     if(k !== "كارت T"){
@@ -3591,7 +3596,7 @@ function renderSavings(){
   h += '<label>' + tw("الهدف الشهري (بالجنيه):", "Monthly target (EGP):") + '</label>'
     + '<div style="display:flex;gap:8px;align-items:center"><input id="f_savtarget" dir="ltr" inputmode="decimal" value="' + (target ? target/100 : '') + '" placeholder="4000" style="flex:1">'
     + '<button type="button" onclick="setSavingsTarget()">' + tw("حفظ", "Save") + '</button></div>';
-  h += '<div class="card" style="background:#eef2f7;color:#1a1a2e"><div class="sub">'
+  h += '<div class="card light" style="background:#eef2f7;color:#1a1a2e"><div class="sub">'
     + (rate.rate > 0
         ? tw("معدل ادخارك الحالي: ", "Your current savings rate: ") + fmt(rate.rate) + ' ' + tw("شهرياً (متوسط آخر ", "per month (average of the last ") + rate.months + ' ' + tw("شهر)", "months)")
         : tw("لسه مفيش ادخار متسجل، فمفيش معدل لسه.", "No savings recorded yet, so no rate yet."))
@@ -3700,7 +3705,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v77", "Version 2026-12-29 · v77") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v78", "Version 2026-12-29 · v78") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5606,6 +5611,31 @@ if(location.search.indexOf("selftest") >= 0){
       eq(acctLabel(state.accounts[0].name), "كارت T");
       if(bankBalances()["كارت T"] !== 499023) throw new Error("after restore: F Y balance is " + bankBalances()["كارت T"]);
       window.alert = oa;
+    });
+    t("editing an amount changes the account balance at once, no reload", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"كارت T": 23}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
+      /* حالته: 5,005.50 ادخار + 0.23 كانوا في الحساب */
+      var t2 = addTransaction("expense", 500550, "ادخار", todayStr(), "", "fixed");
+      t2.toBank = "كارت T";
+      eq(bankBalances()["كارت T"], 500573);
+      /* عدّل المبلغ لـ5,000 */
+      updateTransaction(t2.id, {type: "expense", amount: 500000, category: "ادخار", date: todayStr(), note: "", nature: "fixed"});
+      eq(bankBalances()["كارت T"], 500023);          /* الرصيد اتحسب من جديد على طول */
+      eq(savingsAcctBalance("كارت T"), 500023);
+      view = "savings"; render();
+      var txt = document.getElementById("app").innerText;
+      if(txt.indexOf("5,000.23") < 0) throw new Error("the savings page kept the old figure");
+      if(txt.indexOf("5,005.73") >= 0) throw new Error("the savings page still shows the old balance");
+      /* والـ5.50 لوحدها حركة تانية: بتفضل في الرصيد وبتظهر في سطر المصاريف */
+      var f = {id: state.nextId++, type: "transfer", amount: 550, category: "تحويل", date: todayStr(),
+               note: "مصاريف الكارت", nature: "fixed", bank: "بنك A", toBank: "كارت T", cardFees: true};
+      state.transactions.push(f);
+      eq(bankBalances()["كارت T"], 500573);
+      view = "savings"; render();
+      if(document.getElementById("app").innerText.indexOf("منه للمصاريف") < 0) throw new Error("the fees line is missing");
+      if(document.getElementById("app").innerText.indexOf("5.50") < 0) throw new Error("the fees amount is missing");
     });
     t("savings: he can add a second savings account and it behaves like F Y", function(){
       reset(); state.lang = "ar";
