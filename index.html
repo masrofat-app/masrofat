@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ل</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 م</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1546,10 +1546,6 @@ function renderAdd(){
     + '<label>الفئة (اختر أو اكتب فئة جديدة)</label>'
     + '<input id="f_category" list="cats" required value="' + (t ? esc(t.category) : '') + '">'
     + '<datalist id="cats"></datalist>'
-    + '<div id="fee_wrap"' + ((type === "expense" && feeAllowed(t ? (t.bank || "") : "")) ? '' : ' style="display:none"') + '>'
-    + '<label>رسوم التحويل (اختياري)</label>'
-    + '<input id="f_fee" dir="ltr" inputmode="decimal" placeholder="0.00" value="' + (t && t.fee ? fmt(t.fee) : '') + '">'
-    + '<p class="small">بتتخصم من الحساب زيادة عن المبلغ، وبتتحسب مصروف في فئة «رسوم».</p></div>'
     + '<label>التاريخ</label>'
     + '<input id="f_date" type="date" required value="' + (t ? t.date : todayStr()) + '">'
     + '<label>الساعة (اختياري)</label>'
@@ -1560,6 +1556,10 @@ function renderAdd(){
     + '<option value="بنك A"' + (t && t.bank==="بنك A" ? " selected" : "") + '>بنك A</option>'
     + '<option value="بنك C"' + (t && t.bank==="بنك C" ? " selected" : "") + '>بنك C</option>'
     + '<option value="كارت T"' + (t && t.bank==="كارت T" ? " selected" : "") + '>كارت T</option>' + customAcctOptions(t ? t.bank : "") + '</select>'
+    + '<div id="fee_wrap"' + ((type === "expense" && feeAllowed(t ? (t.bank || "") : "")) ? '' : ' style="display:none"') + '>'
+    + '<label>رسوم التحويل (اختياري)</label>'
+    + '<input id="f_fee" dir="ltr" inputmode="decimal" placeholder="0.00" value="' + (t && t.fee ? fmt(t.fee) : '') + '">'
+    + '<p class="small">بتتخصم من الحساب زيادة عن المبلغ، وبتتحسب مصروف في فئة «رسوم».</p></div>'
     + '<label>ملاحظة (اختياري)</label>'
     + '<input id="f_note" value="' + (t ? esc(t.note) : '') + '">'
     + '<button class="main" type="submit">' + (t ? 'حفظ' : 'تسجيل') + '</button>'
@@ -3454,7 +3454,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ل", "Version 2026-12-29 L") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 م", "Version 2026-12-29 M") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
