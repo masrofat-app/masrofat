@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v76</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v77</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -764,8 +764,23 @@ function customAccounts(){ return (state.accounts || []); }
 function acctLabel(n){
   var m = state.acctNames || {};
   if(m[n] && String(m[n]).trim()) return m[n];
+  var a = (state.accounts || []).filter(function(x){ return x.name === n; })[0];
+  if(a && a.label && String(a.label).trim()) return a.label;
   if(n === "كارت T") return "F Y";     /* الاسم الافتراضي للحساب ده، والمفتاح الداخلي زي ما هو */
   return n;
+}
+/* الاسم اللي بيشوفه هو اللي بيحدد التكرار، مش المفتاح الداخلي.
+   عشان كده الحسابات الجديدة بتاخد مفتاح من عندنا والاسم بيتخزن لوحده، فمفيش حسابين بيتشاركوا مفتاح. */
+function displayNameTaken(name, exceptKey){
+  var low = String(name || "").trim().toLowerCase();
+  if(!low) return false;
+  if(low === "كاش" || low === "cash") return true;
+  return allAcctKeys().some(function(k){ return k !== exceptKey && String(acctLabel(k)).toLowerCase() === low; });
+}
+function newAcctKey(){
+  var k;
+  do{ k = "acc" + (state.nextId++); } while(allAcctKeys().indexOf(k) >= 0);
+  return k;
 }
 function allAcctKeys(){
   return ["بنك A", "بنك C", "كارت T", "نقدي"].concat(customAccounts().map(function(a){ return a.name; }));
@@ -827,12 +842,9 @@ function addAccount(){
   var name = document.getElementById("f_acct_name").value.trim();
   var ty = document.getElementById("f_acct_type").value;
   if(!name){ __alertT(tw("اكتب اسم الحساب", "Enter the account name")); return; }
-  var low = name.toLowerCase();
-  var dup = BUILTIN_ACCTS.concat(customAccounts().map(function(a){ return a.name; })).some(function(n){ return n.toLowerCase() === low; })
-    || low === "كاش" || low === "cash";
-  if(dup){ __alertT(tw("الاسم ده موجود بالفعل", "This name already exists")); return; }
+  if(displayNameTaken(name)){ __alertT(tw("الاسم ده موجود بالفعل", "This name already exists")); return; }
   if(["bank","card","cash"].indexOf(ty) < 0) ty = "bank";
-  state.accounts.push({name: name, type: ty});
+  state.accounts.push({name: newAcctKey(), label: name, type: ty});
   persist(); render();
 }
 function delAccount(btn){
@@ -1029,7 +1041,7 @@ function renderBankBreakdown(){
     + '<label>' + esc(acctLabel("كارت T")) + ' - رصيد البداية يوم 1/' + esc(since) + '</label><input id="obCardT" dir="ltr" inputmode="decimal" value="' + (ob["كارت T"] ? (ob["كارت T"] / 100) : '') + '" placeholder="0.00">'
     + '<label>أو اكتب رصيده الحالي دلوقتي وهو يحسبها</label><input id="curCardT" dir="ltr" inputmode="decimal" placeholder="مثال: 15000.00">'
     + customAccounts().map(function(a, i){
-        return '<label>' + esc(a.name) + ' - ' + tw("رصيد البداية", "opening balance") + '</label><input id="obX' + i + '" dir="ltr" inputmode="decimal" value="' + (ob[a.name] ? (ob[a.name] / 100) : '') + '" placeholder="0.00">'
+        return '<label>' + esc(acctLabel(a.name)) + ' - ' + tw("رصيد البداية", "opening balance") + '</label><input id="obX' + i + '" dir="ltr" inputmode="decimal" value="' + (ob[a.name] ? (ob[a.name] / 100) : '') + '" placeholder="0.00">'
           + '<label>' + tw("أو اكتب رصيده الحالي دلوقتي وهو يحسبها", "Or enter its current balance and it will be computed") + '</label><input id="curX' + i + '" dir="ltr" inputmode="decimal" placeholder="15000.00">';
       }).join('')
     + '<label>نقدي (كاش في جيبك) - رصيد البداية</label><input id="obCash" dir="ltr" inputmode="decimal" value="' + (ob["نقدي"] ? (ob["نقدي"] / 100) : '') + '" placeholder="0.00">'
@@ -2609,6 +2621,8 @@ function parseBankField(s){
   if(v === "بنك c" || v === "c") return "بنك C";
   if(v === "كارت t" || v === "كارت ت" || v === "t") return "كارت T";
   if(v === "f y" || v === "fy" || v === "f.y") return "كارت T";
+  var mine = customAccounts().filter(function(a){ return String(acctLabel(a.name)).toLowerCase() === v; })[0];
+  if(mine) return mine.name;                 /* حسابه هو بالأول، بعدين الحسابات الجاهزة */
   var ca = customAccounts().filter(function(a){ return a.name.toLowerCase() === v; })[0];
   if(ca) return ca.name;
   throw new Error("مصدر مش معروف: " + s + " (اكتب نقدي أو بنك a أو بنك c أو كارت t)");
@@ -3471,21 +3485,20 @@ function addSavingsAccount(){
   var obEl = document.getElementById("f_sav_ob");
   var name = nameEl ? String(nameEl.value || "").trim() : "";
   if(!name){ __alertT(tw("اكتب اسم حساب الادخار", "Enter the savings account name")); return; }
-  var low = name.toLowerCase();
-  var dup = allAcctKeys().some(function(k){ return String(k).toLowerCase() === low || String(acctLabel(k)).toLowerCase() === low; });
-  if(dup){ __alertT(tw("الاسم ده مستخدم لحساب تاني", "That name is already used by another account")); return; }
+  if(displayNameTaken(name)){ __alertT(tw("الاسم ده مستخدم لحساب تاني", "That name is already used by another account")); return; }
   var obTxt = obEl ? String(obEl.value || "").trim() : "";
   var v = 0;
   if(obTxt){
     try{ v = parseAmount(obTxt); }catch(e){ __alertT(e.message); return; }
   }
   var ty = tyEl && tyEl.value === "card" ? "card" : "bank";
-  state.accounts.push({name: name, type: ty});
+  var key = newAcctKey();
+  state.accounts.push({name: key, label: name, type: ty});
   if(!Array.isArray(state.savingsAccts) || !state.savingsAccts.length) state.savingsAccts = ["كارت T"];
-  state.savingsAccts.push(name);
+  state.savingsAccts.push(key);
   if(v){
     state.openingBalances = state.openingBalances || {};
-    state.openingBalances[name] = v;
+    state.openingBalances[key] = v;
     if(!state.openingSince) state.openingSince = currentMonth();
   }
   persist(); render();
@@ -3687,7 +3700,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v76", "Version 2026-12-29 · v76") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v77", "Version 2026-12-29 · v77") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -4952,31 +4965,32 @@ if(location.search.indexOf("selftest") >= 0){
       addAccount();
       eq(state.accounts.length, 1);
       eq(state.accounts[0].type, "bank");
+      var K = state.accounts[0].name;                 /* مفتاح الحساب، والاسم بيتعرض من acctLabel */
+      eq(acctLabel(K), "بنك D");
       document.getElementById("f_acct_name").value = "بنك C"; addAccount();
       document.getElementById("f_acct_name").value = "بنك d"; addAccount();
       document.getElementById("f_acct_name").value = "كاش"; addAccount();
       eq(state.accounts.length, 1);
       /* appears in add form, transfer, recurring, CSV, JSON, balances */
       view = "add"; render();
-      var app = document.getElementById("app").innerHTML;
       eq(document.getElementById("f_bank").innerHTML.indexOf("بنك D") >= 0, true);
       eq(document.getElementById("f_tr_from").innerHTML.indexOf("بنك D") >= 0, true);
       eq(document.getElementById("f_tr_to").innerHTML.indexOf("بنك D") >= 0, true);
       eq(document.getElementById("f_rec_bank").innerHTML.indexOf("بنك D") >= 0, true);
-      state.openingBalances = {"بنك D": 100000}; state.openingSince = "2026-12";
-      var tr = {id: state.nextId++, type:"transfer", amount:30000, category:"تحويل", date:"2026-12-03", note:"", nature:"fixed", bank:"بنك D", toBank:"نقدي"};
+      state.openingBalances = {}; state.openingBalances[K] = 100000; state.openingSince = "2026-12";
+      var tr = {id: state.nextId++, type:"transfer", amount:30000, category:"تحويل", date:"2026-12-03", note:"", nature:"fixed", bank:K, toBank:"نقدي"};
       state.transactions.push(tr);
-      var e1 = addTransaction("expense", 5000, "أكل ومشروبات", "2026-12-04", "x", "variable"); e1.bank = "بنك D";
+      var e1 = addTransaction("expense", 5000, "أكل ومشروبات", "2026-12-04", "x", "variable"); e1.bank = K;
       var bb = bankBalances();
-      eq(bb["بنك D"], 100000 - 30000 - 5000);
+      eq(bb[K], 100000 - 30000 - 5000);
       eq(bb["نقدي"], 30000);
       eq(monthReport("2026-12").expense, 5000);
-      eq(parseBankField("بنك D"), "بنك D");
+      eq(parseBankField("بنك D"), K);
       var csv = buildCsv("2026-12");
       eq(csv.indexOf("بنك D") >= 0, true);
       eq(exportData().indexOf("بنك D") >= 0, true);
       /* delete blocked while used */
-      var b = document.createElement("button"); b.setAttribute("data-acct", "بنك D");
+      var b = document.createElement("button"); b.setAttribute("data-acct", K);
       delAccount(b);
       eq(state.accounts.length, 1);
       /* opening balance editor includes it */
@@ -4985,16 +4999,15 @@ if(location.search.indexOf("selftest") >= 0){
       /* built-ins protected */
       var b2 = document.createElement("button"); b2.setAttribute("data-acct", "بنك A"); delAccount(b2);
       /* unused custom can be deleted */
-      state.accounts.push({name:"محفظة", type:"cash"});
+      state.accounts.push({name: "accX", label: "محفظة", type: "cash"});
       var oc = window.confirm; window.confirm = function(){ return true; };
-      var b3 = document.createElement("button"); b3.setAttribute("data-acct", "محفظة"); delAccount(b3);
+      var b3 = document.createElement("button"); b3.setAttribute("data-acct", "accX"); delAccount(b3);
       window.confirm = oc; window.alert = oa;
       eq(state.accounts.length, 1);
       state.lang = "en"; render();
       eq(document.getElementById("app").innerHTML.indexOf("My accounts") >= 0, true);
       state.lang = "ar"; reset(); render();
     });
-
     t("debts: owe payments cut remaining + budget, lent tracking, delete", function(){
       reset(); view = "debts"; render();
       var oa = window.alert; window.alert = function(){};
@@ -5550,6 +5563,50 @@ if(location.search.indexOf("selftest") >= 0){
       eq(t2.amount, 41000);
       eq(t2.time, "09:30");
     });
+    t("accounts: he can add an account called كارت T, separate from F Y", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"كارت T": 500023}; state.openingSince = currentMonth();
+      state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
+      state.transactions.push({id: state.nextId++, type: "expense", amount: 1000, category: "أخرى",
+        date: todayStr(), note: "", nature: "variable", bank: "كارت T"});
+      view = "home"; render();
+      var oa = window.alert; window.alert = function(){};   /* مفيش مودال في الاختبار */
+      document.getElementById("f_acct_name").value = "كارت T";
+      document.getElementById("f_acct_type").value = "bank";
+      addAccount();                                    /* كان بيرفض هنا قبل v77 */
+      eq(state.accounts.length, 1);
+      var key = state.accounts[0].name;
+      if(key === "كارت T") throw new Error("the new account reused the built-in key");
+      eq(acctLabel(key), "كارت T");                    /* الاسم اللي هو كتبه */
+      eq(acctLabel("كارت T"), "F Y");                  /* F Y زي ما هو */
+      if(bankBalances()["كارت T"] !== 499023) throw new Error("after add: F Y balance is " + bankBalances()["كارت T"]);
+      eq(bankBalances()[key] || 0, 0);                 /* والحساب الجديد منفصل */
+      eq(isSavingsAcct(key), false);                   /* عادي مش ادخار */
+      /* F Y ادخار فبره فلوس الصرف، والحساب الجديد رصيده صفر */
+      eq(spendableToday().cash, 0);
+      eq(bankBalances()[key] || 0, 0);
+      /* تحويل له مابيتحسبش ادخار */
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 5000, category: "تحويل",
+        date: todayStr(), note: "", nature: "fixed", bank: "بنك A", toBank: key});
+      eq(savingsDone(currentMonth()), 0);
+      eq(bankBalances()[key], 5000);
+      /* ومينفعش يتكرر نفس الاسم الظاهر مرتين */
+      var before = state.accounts.length;
+      document.getElementById("f_acct_name").value = "كارت T";
+      addAccount();
+      eq(state.accounts.length, before);
+      /* ولا اسم حساب تاني ظاهر */
+      document.getElementById("f_acct_name").value = "F Y";
+      addAccount();
+      eq(state.accounts.length, before);
+      /* النسخة الاحتياطية والاسترجاع بيحافظوا على الاسم والمفتاح */
+      var back = importData(JSON.stringify(state));
+      state = back;
+      eq(state.accounts.length, 1);
+      eq(acctLabel(state.accounts[0].name), "كارت T");
+      if(bankBalances()["كارت T"] !== 499023) throw new Error("after restore: F Y balance is " + bankBalances()["كارت T"]);
+      window.alert = oa;
+    });
     t("savings: he can add a second savings account and it behaves like F Y", function(){
       reset(); state.lang = "ar";
       state.openingBalances = {"بنك A": 3000000}; state.openingSince = currentMonth();
@@ -5559,9 +5616,11 @@ if(location.search.indexOf("selftest") >= 0){
       document.getElementById("f_sav_type").value = "card";
       document.getElementById("f_sav_ob").value = "1000";
       addSavingsAccount();
-      eq(isSavingsAcct("حصالة"), true);
+      var SK = state.accounts[0].name;               /* مفتاح الحساب الجديد */
+      eq(acctLabel(SK), "حصالة");
+      eq(isSavingsAcct(SK), true);
       eq(savingsAcctKeys().length, 2);
-      eq(savingsAcctBalance("حصالة"), 100000);
+      eq(savingsAcctBalance(SK), 100000);
       eq(spendableToday().cash, 3000000);              /* مش من فلوس الصرف اليومي */
       var h = renderSavings();
       if(h.indexOf("حصالة") < 0) throw new Error("the new account is not on the savings page");
@@ -5570,10 +5629,10 @@ if(location.search.indexOf("selftest") >= 0){
       view = "savings"; render();
       document.getElementById("f_transfer_amt").value = "500";
       document.getElementById("f_transfer_src").value = "بنك A";
-      document.getElementById("f_transfer_dest").value = "حصالة";
+      document.getElementById("f_transfer_dest").value = SK;
       document.getElementById("f_transfer_kind").value = "savings";
       transferToCardT();
-      eq(savingsAcctBalance("حصالة"), 150000);
+      eq(savingsAcctBalance(SK), 150000);
       eq(bankBalances()["بنك A"], 2950000);
       eq(savingsDone(currentMonth()), 50000);
       eq(spendableToday().cash, 2950000);
@@ -5585,37 +5644,37 @@ if(location.search.indexOf("selftest") >= 0){
     t("savings: moving money between two savings accounts is not new savings", function(){
       reset(); state.lang = "ar";
       state.openingBalances = {"كارت T": 500000}; state.openingSince = currentMonth();
-      state.accounts = [{name: "حصالة", type: "bank"}]; state.savingsAccts = ["كارت T", "حصالة"];
+      state.accounts = [{name: "acc9", label: "حصالة", type: "bank"}]; state.savingsAccts = ["كارت T", "acc9"];
       state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
       state.transactions.push({id: state.nextId++, type: "transfer", amount: 200000, category: "تحويل",
-        date: todayStr(), note: "", nature: "fixed", bank: "كارت T", toBank: "حصالة"});
+        date: todayStr(), note: "", nature: "fixed", bank: "كارت T", toBank: "acc9"});
       eq(isPotToPot(state.transactions[0]), true);
       eq(savingsDone(currentMonth()), 0);              /* الفلوس فضلت في الادخار: مش ادخار جديد */
       eq(savingsAcctBalance("كارت T"), 300000);
-      eq(savingsAcctBalance("حصالة"), 200000);
+      eq(savingsAcctBalance("acc9"), 200000);
       eq(savingsAcctsTotal(), 500000);
     });
     t("savings: a savings account he added can be deleted only when nothing points at it", function(){
       reset(); state.lang = "ar";
       state.openingBalances = {"بنك A": 1000000}; state.openingSince = currentMonth();
-      state.accounts = [{name: "حصالة", type: "bank"}]; state.savingsAccts = ["كارت T", "حصالة"];
+      state.accounts = [{name: "acc9", label: "حصالة", type: "bank"}]; state.savingsAccts = ["كارت T", "acc9"];
       state.payday = 0; state.savingsTarget = 0; state.recurring = []; state.bills = [];
-      var btn = { getAttribute: function(){ return "حصالة"; } };
+      var btn = { getAttribute: function(){ return "acc9"; } };
       var oa = window.alert, oc = window.confirm;
       window.alert = function(){}; window.confirm = function(){ return true; };
       delSavingsAccount(btn);
-      eq(isSavingsAcct("حصالة"), false);
+      eq(isSavingsAcct("acc9"), false);
       eq(state.accounts.length, 0);
       eq(isSavingsAcct("كارت T"), true);               /* F Y مابيتأثرش */
       /* لو عليه حركة، مينفعش يتمسح */
       reset(); state.lang = "ar";
-      state.accounts = [{name: "حصالة", type: "bank"}]; state.savingsAccts = ["كارت T", "حصالة"];
+      state.accounts = [{name: "acc9", label: "حصالة", type: "bank"}]; state.savingsAccts = ["كارت T", "acc9"];
       state.transactions.push({id: state.nextId++, type: "transfer", amount: 1000, category: "تحويل",
-        date: todayStr(), note: "", nature: "fixed", bank: "بنك A", toBank: "حصالة"});
+        date: todayStr(), note: "", nature: "fixed", bank: "بنك A", toBank: "acc9"});
       window.alert = function(){}; window.confirm = function(){ return true; };
       delSavingsAccount(btn);
       window.alert = oa; window.confirm = oc;
-      eq(isSavingsAcct("حصالة"), true);
+      eq(isSavingsAcct("acc9"), true);
     });
     t("savings: the section is wired to the account now labelled F Y", function(){
       reset(); state.lang = "ar";
