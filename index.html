@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ح</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ط</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1368,6 +1368,11 @@ function renderSpendable(){
   return h + spendBreakdownHtml(s) + '</div>';
 }
 
+/* دخل الشهر بالتفصيل: كل صف دخل بيتحسب في «دخل الشهر» */
+function monthIncomeRows(month){
+  return listTransactions(month).filter(function(t){ return t.type === "income"; });
+}
+
 function renderHome(){
   var rep = monthReport(homeMonth);
   var pn = prevNext(homeMonth);
@@ -1391,6 +1396,16 @@ function renderHome(){
     + '<tr><td>الدخل</td><td>' + fmt(rep.incomeFixed) + '</td><td>' + fmt(rep.incomeVar) + '</td></tr>'
     + '<tr><td>المصروفات</td><td>' + fmt(rep.expenseFixed) + '</td><td>' + fmt(rep.expenseVar) + '</td></tr>'
     + '</table></div>';
+  var incRows = monthIncomeRows(homeMonth);
+  if(incRows.length){
+    h += '<h3>دخل الشهر بالتفصيل (' + fmt(rep.income) + ')</h3><div class="tablewrap"><table class="listtbl">'
+      + '<tr><th>التاريخ</th><th>الفئة</th><th>المبلغ</th><th>ملاحظة</th></tr>';
+    incRows.forEach(function(t){
+      h += '<tr><td>' + esc(t.date) + (t.time ? '<div class="small" dir="ltr">' + esc(t.time) + '</div>' : '') + '</td>'
+        + '<td>' + esc(t.category) + '</td><td>' + fmt(t.amount) + '</td><td>' + esc(t.note) + '</td></tr>';
+    });
+    h += '<tr><td><b>الإجمالي</b></td><td></td><td><b>' + fmt(rep.income) + '</b></td><td></td></tr></table></div>';
+  }
   var gr = groupReport(homeMonth);
   h += '<h3>قاعدة 50/30/20 (' + (gr.salaryBase ? 'على مرتبك الثابت ' : 'على دخل الشهر ') + fmt(gr.income) + ')</h3>';
   if(gr.income > 0){
@@ -3335,7 +3350,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ح", "Version 2026-12-29 H") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ط", "Version 2026-12-29 T") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5156,6 +5171,28 @@ if(location.search.indexOf("selftest") >= 0){
                  date: todayStr(), note: "", nature: "fixed", toBank: "بنك C", bank: "بنك A"};
       state.transactions.push(tr2);
       eq(savingsDone(currentMonth()), 500000);
+    });
+    t("income: the month's income is the income rows only, and they are listed", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 0, "بنك C": 0};
+      state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = [];
+      addTransaction("income", 1700000, "راتب", todayStr(), "المرتب", "fixed").bank = "بنك C";
+      addTransaction("income", 11500, "دخل إضافي", todayStr(), "حاجة صغيرة", "variable").bank = "بنك C";
+      /* حاجات مش دخل ومينفعش تدخل في الرقم */
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 90000, category: "تحويل",
+        date: todayStr(), note: "تحويل", nature: "fixed", bank: "بنك A", toBank: "بنك C"});
+      addTransaction("expense", 5000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
+      var rep = monthReport(currentMonth());
+      eq(rep.income, 1711500);
+      var rows = monthIncomeRows(currentMonth());
+      eq(rows.length, 2);
+      eq(rows[0].type, "income");
+      view = "home"; render();
+      var txt = document.body.textContent;
+      eq(txt.indexOf("دخل الشهر بالتفصيل") >= 0, true);
+      eq(txt.indexOf("المرتب") >= 0, true);
+      eq(txt.indexOf("حاجة صغيرة") >= 0, true);
     });
     t("spendable today: every figure on the card comes from the same base", function(){
       reset(); state.lang = "ar";
