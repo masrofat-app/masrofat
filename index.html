@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ي</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ك</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -114,13 +114,13 @@ parse_Primary(n.content)}catch(l){}a="/EncryptionInfo";n=Qe.find(e,a);if(!n||!n.
 /* ==================== التخزين ==================== */
 
 var KEY = "masrofat_v1";
-var DEFAULT_EXPENSE = ["أكل ومشروبات","مواصلات","سكن","فواتير","صحة","تسوق","ترفيه","تعليم","التزامات","دخان","ادخار","أخرى"];
+var DEFAULT_EXPENSE = ["أكل ومشروبات","مواصلات","سكن","فواتير","صحة","تسوق","ترفيه","تعليم","التزامات","دخان","ادخار","رسوم","أخرى"];
 var DEFAULT_INCOME = ["راتب","دخل إضافي","هدية","أخرى"];
 var TYPE_LABELS = {income:"دخل", expense:"مصروف", collect:"تحصيل من حد"};
 function typeLabel(t){ return t && t.type === "transfer" ? tw("تحويل", "Transfer") : (t && t.type === "collect" ? tw("تحصيل من حد", "Collected") : TYPE_LABELS[t.type]); }
 var NATURE_LABELS = {fixed:"ثابت", variable:"متغير"};
 var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"ادخار"};
-var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings"};
+var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings","رسوم":"needs"};
 
 function defaultState(){
   return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], debts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
@@ -595,6 +595,11 @@ function monthReport(month){
     var t = state.transactions[i];
     if(t.date.slice(0,7) !== month) continue;
     count++;
+    if(feeOf(t)){
+      expense += feeOf(t);
+      byCat["رسوم"] = (byCat["رسوم"]||0) + feeOf(t);
+      if(t.nature === "fixed") expenseFixed += feeOf(t); else expenseVar += feeOf(t);
+    }
     if(t.type === "income"){
       income += t.amount;
       if(t.nature === "fixed") incomeFixed += t.amount; else incomeVar += t.amount;
@@ -640,8 +645,8 @@ function openingBalance(month){
     var t = state.transactions[i];
     var tm = t.date.slice(0,7);
     if(since && tm < since) continue;
-    if(t.type === "transfer") continue;
-    if(tm < month) bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount);
+    if(t.type === "transfer"){ bal -= feeOf(t); continue; }   /* التحويل نفسه بيوصل زي ما هو، الرسوم بس بتطلع */
+    if(tm < month) bal += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
   }
   return bal;
 }
@@ -659,6 +664,10 @@ function bankBalances(){
     if(t.bank) res[t.bank] = (res[t.bank] || 0) + signed;
     else other += signed;
     if(t.toBank) res[t.toBank] = (res[t.toBank] || 0) + t.amount;
+    if(feeOf(t)){
+      if(t.bank) res[t.bank] = (res[t.bank] || 0) - feeOf(t);
+      else other -= feeOf(t);
+    }
   });
   if(other) res["نقدي"] = (res["نقدي"] || 0) + other;
   return res;
@@ -673,7 +682,7 @@ function bankNetSince(bank){
     if(t.toBank === bank) net += t.amount;
     var b = t.bank || "نقدي";
     if(b !== bank) return;
-    net += (t.type === "income" || t.type === "collect") ? t.amount : -t.amount;
+    net += ((t.type === "income" || t.type === "collect") ? t.amount : -t.amount) - feeOf(t);
   });
   return net;
 }
@@ -848,9 +857,9 @@ function csvField(v){
 
 function buildCsv(month){
   var rows = listTransactions(month).slice().reverse();
-  var lines = [["الرقم","التاريخ","الساعة","النوع","الفئة","المبلغ","ملاحظة","الحساب","إلى حساب"].join(",")];
+  var lines = [["الرقم","التاريخ","الساعة","النوع","الفئة","المبلغ","الرسوم","ملاحظة","الحساب","إلى حساب"].join(",")];
   rows.forEach(function(t){
-    lines.push([t.id, t.date, t.time || "", (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), csvField(t.note), csvField(t.bank || "نقدي"), csvField(t.toBank || "")].join(","));
+    lines.push([t.id, t.date, t.time || "", (t.type === "transfer" ? "تحويل" : TYPE_LABELS[t.type]), csvField(t.category), fmt(t.amount), (feeOf(t) ? fmt(t.fee) : ""), csvField(t.note), csvField(t.bank || "نقدي"), csvField(t.toBank || "")].join(","));
   });
   return "﻿" + lines.join("\r\n");
 }
@@ -990,6 +999,7 @@ function renderTransferSection(){
     + '<label>' + tw("إلى:", "To:") + '</label><select id="f_tr_to">' + acctOptions("نقدي") + '</select>'
     + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_tr_amount" dir="ltr" inputmode="decimal" placeholder="500">'
     + '<label>' + tw("التاريخ:", "Date:") + '</label><input id="f_tr_date" type="date" dir="ltr" value="' + todayStr() + '">'
+    + '<label>' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label><input id="f_tr_fee" dir="ltr" inputmode="decimal" placeholder="0.00">'
     + '<label>' + tw("ملاحظة (اختياري):", "Note (optional):") + '</label><input id="f_tr_note" placeholder="' + tw("مثال: سحب كاش من ATM", "e.g. ATM cash withdrawal") + '">'
     + '<p><button class="main" onclick="saveTransfer()">' + tw("حفظ التحويل", "Save transfer") + '</button></p>';
 }
@@ -1007,8 +1017,14 @@ function saveTransfer(){
   var date = document.getElementById("f_tr_date").value || todayStr();
   if(!validDate(date)){ __alertT(tw("التاريخ غير صالح", "Invalid date")); return; }
   var note = document.getElementById("f_tr_note").value.trim();
+  var fee = 0;
+  var feeTxt = String((document.getElementById("f_tr_fee") || {}).value || "").trim();
+  if(feeTxt){
+    try{ fee = parseAmount(feeTxt); }catch(e){ __alertT("الرسوم: " + e.message); return; }
+  }
   var t = {id: state.nextId++, type: "transfer", amount: amount, category: "تحويل",
            date: date, note: note, nature: "fixed", toBank: toAcct};
+  if(fee > 0){ t.fee = fee; getOrCreateCategory("رسوم", "expense"); }
   if(fromAcct !== "نقدي") t.bank = fromAcct;
   state.transactions.push(t);
   persist(); render();
@@ -1328,6 +1344,9 @@ function spendTodayLine(s){
       back += t.amount;                          /* فلوس رجعت لك: مش دخل، والفلوس نفسها بترجع في الرصيد */
     }
   });
+  (state.transactions || []).forEach(function(t){
+    if(t.date === today && feeOf(t)) spent += feeOf(t);
+  });
   var days = s.days;
   var pool = s.left;                            /* الأساس الوحيد: الفلوس ناقص الالتزامات وهدف الادخار */
   var share = days > 0 ? Math.floor(pool / days) : 0;
@@ -1379,6 +1398,36 @@ function renderSpendable(){
 }
 
 /* دخل الشهر بالتفصيل: كل صف دخل بيتحسب في «دخل الشهر» */
+/* رسوم التحويل: مبلغ اختياري على المعاملة، بيتخصم من الحساب زيادة عن المبلغ وبيتسجل مصروف في فئة «رسوم» */
+function feeOf(t){ return (t && t.fee > 0) ? t.fee : 0; }
+function feesMonth(month){
+  var total = 0;
+  (state.transactions || []).forEach(function(t){
+    if(t.date.slice(0,7) !== month) return;
+    total += feeOf(t);
+  });
+  return total;
+}
+function feesYear(year){
+  var total = 0;
+  (state.transactions || []).forEach(function(t){
+    if(t.date.slice(0,4) !== year) return;
+    total += feeOf(t);
+  });
+  return total;
+}
+function feesByMonth(year){
+  var by = {};
+  (state.transactions || []).forEach(function(t){
+    if(t.date.slice(0,4) !== year) return;
+    var f = feeOf(t);
+    if(!f) return;
+    var m = t.date.slice(0,7);
+    by[m] = (by[m] || 0) + f;
+  });
+  return Object.keys(by).sort().map(function(m){ return {month:m, total:by[m]}; });
+}
+
 function monthIncomeRows(month){
   return listTransactions(month).filter(function(t){ return t.type === "income"; });
 }
@@ -1402,6 +1451,14 @@ function renderHome(){
     + '<div class="card net">الصافي (رصيد آخر الشهر)<div class="num">' + fmt(closing) + '</div>'
     + '<div class="sub">إجمالي الدخل - إجمالي المصروفات</div></div>'
     + '</div>'
+    + '<div class="card" style="background:#eef2f7;color:#1a1a2e">الرسوم'
+    + '<div class="num">' + fmt(feesMonth(homeMonth)) + '</div>'
+    + '<div class="sub">الشهر ده (' + homeMonth + ') · السنة ' + homeMonth.slice(0,4) + ': ' + fmt(feesYear(homeMonth.slice(0,4))) + '</div></div>'
+    + (feesByMonth(homeMonth.slice(0,4)).length > 1
+        ? '<h3>الرسوم بالشهر في ' + homeMonth.slice(0,4) + '</h3><div class="tablewrap"><table class="listtbl"><tr><th>الشهر</th><th>الرسوم</th></tr>'
+          + feesByMonth(homeMonth.slice(0,4)).map(function(r){ return '<tr><td dir="ltr">' + esc(r.month) + '</td><td>' + fmt(r.total) + '</td></tr>'; }).join('')
+          + '</table></div>'
+        : '')
     + renderBankBreakdown()
     + '<h3>ثابت ومتغير (دخل ومصروف الشهر، بدون المرحّل)</h3><div class="tablewrap"><table>'
     + '<tr><th></th><th>ثابت</th><th>متغير</th></tr>'
@@ -1489,6 +1546,10 @@ function renderAdd(){
     + '<label>الفئة (اختر أو اكتب فئة جديدة)</label>'
     + '<input id="f_category" list="cats" required value="' + (t ? esc(t.category) : '') + '">'
     + '<datalist id="cats"></datalist>'
+    + '<div id="fee_wrap"' + (type === "expense" ? '' : ' style="display:none"') + '>'
+    + '<label>رسوم التحويل (اختياري)</label>'
+    + '<input id="f_fee" dir="ltr" inputmode="decimal" placeholder="0.00" value="' + (t && t.fee ? fmt(t.fee) : '') + '">'
+    + '<p class="small">بتتخصم من الحساب زيادة عن المبلغ، وبتتحسب مصروف في فئة «رسوم».</p></div>'
     + '<label>التاريخ</label>'
     + '<input id="f_date" type="date" required value="' + (t ? t.date : todayStr()) + '">'
     + '<label>الساعة (اختياري)</label>'
@@ -1535,6 +1596,8 @@ function fillCats(){
 
 function onTypeChange(){
   fillCats();
+  var fw = document.getElementById("fee_wrap");
+  if(fw) fw.style.display = (document.getElementById("f_type").value === "expense") ? "" : "none";
   if(!editingId){
     document.getElementById("f_nature").value =
       document.getElementById("f_type").value === "income" ? "fixed" : "variable";
@@ -1561,6 +1624,15 @@ function saveTransaction(ev){
     else tx = addTransaction(fields.type, fields.amount, fields.category, fields.date, fields.note, fields.nature, timeVal);
     if(bank) tx.bank = bank; else delete tx.bank;
     if(timeVal) tx.time = timeVal; else delete tx.time;
+    var fee = 0;
+    if(fields.type === "expense"){
+      var feeEl = document.getElementById("f_fee");
+      var feeTxt = feeEl ? String(feeEl.value || "").trim() : "";
+      if(feeTxt){
+        try{ fee = parseAmount(feeTxt); }catch(e){ throw new Error("الرسوم: " + e.message); }
+      }
+    }
+    if(fee > 0){ tx.fee = fee; getOrCreateCategory("رسوم", "expense"); } else delete tx.fee;
     persist();
     homeMonth = fields.date.slice(0,7);
     setView("home");
@@ -1599,7 +1671,7 @@ function renderList(){
         + '<td>' + esc(t.category)
         + (t.note ? '<div class="small">' + esc(t.note) + '</div>' : '')
         + (t.items && t.items.length ? '<div class="small">' + t.items.map(function(ii){ return esc(ii.name) + ' ' + fmt(ii.price); }).join('، ') + '</div>' : '') + '</td>'
-        + '<td>' + fmt(t.amount) + '</td>'
+        + '<td>' + fmt(t.amount) + (feeOf(t) ? '<div class="small">+ ' + tw("رسوم", "fee") + ' ' + fmt(t.fee) + '</div>' : '') + '</td>'
         + '<td>' + (t.type === "transfer" ? '' : '<button class="link" onclick="startEdit(' + t.id + ')">تعديل</button> | ')
         + '<button class="link danger" onclick="askDelete(' + t.id + ')">حذف</button></td></tr>';
     });
@@ -3370,7 +3442,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ي", "Version 2026-12-29 Y") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ك", "Version 2026-12-29 K") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5191,6 +5263,30 @@ if(location.search.indexOf("selftest") >= 0){
                  date: todayStr(), note: "", nature: "fixed", toBank: "بنك C", bank: "بنك A"};
       state.transactions.push(tr2);
       eq(savingsDone(currentMonth()), 500000);
+    });
+    t("fees: a fee leaves the account, lands in expenses once, and is totalled", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 1000000, "بنك C": 0}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.recurring = []; state.bills = []; state.payday = 0;
+      state.transactions.push({id: state.nextId++, type: "transfer", amount: 200000, category: "تحويل",
+        date: todayStr(), note: "تحويل لحد", nature: "fixed", bank: "بنك A", toBank: "بنك C", fee: 5000});
+      var bb = bankBalances();
+      eq(bb["بنك A"], 795000);          /* المبلغ + الرسوم */
+      eq(bb["بنك C"], 200000);
+      var rep = monthReport(currentMonth());
+      eq(rep.expense, 5000);            /* الرسوم مصروف، مرة واحدة */
+      eq(rep.income, 0);
+      eq(rep.categories.filter(function(c){ return c.name === "رسوم"; })[0].spent, 5000);
+      eq(feesMonth(currentMonth()), 5000);
+      eq(feesYear(todayStr().slice(0,4)), 5000);
+      var e = addTransaction("expense", 100000, "أكل ومشروبات", todayStr(), "غدا", "variable");
+      e.bank = "بنك A"; e.fee = 2000;
+      eq(bankBalances()["بنك A"], 693000);
+      eq(monthReport(currentMonth()).expense, 107000);
+      eq(feesMonth(currentMonth()), 7000);
+      eq(buildCsv(currentMonth()).indexOf("الرسوم") >= 0, true);
+      view = "home"; render();
+      eq(document.body.textContent.indexOf("الرسوم") >= 0, true);
     });
     t("collect: money paid back lowers the month's expense and is never income", function(){
       reset(); state.lang = "ar";
