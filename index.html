@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v81</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v82</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3171,7 +3171,8 @@ function gameyaPayMonths(g, upto){
   var out = [];
   if(!g.startMonth) return out;
   var end = gameyaEnd(g), m = g.startMonth, guard = 0;
-  while(guard++ < 400){
+  var cap = end ? 240 : 12;      /* عدد الشهور مش معروف: بناخد 12 شهر من البداية بس */
+  while(guard++ < cap){
     if(end && m > end) break;
     if(upto && m > upto) break;
     if(!gameyaIsTurnMonth(g, m)) out.push(m);
@@ -3179,7 +3180,29 @@ function gameyaPayMonths(g, upto){
   }
   return out;
 }
-function gameyaPaidCount(g, month){ return gameyaPayMonths(g, month).length; }
+/* المحسوب: شهور الدفع اللي عدّت + أي شهر متسجل (بدري أو بإيده) */
+function gameyaPaidCount(g, month){
+  var n = 0;
+  gameyaPayMonths(g, month).forEach(function(m){ n++; });
+  gameyaPayMonths(g, null).forEach(function(m){
+    if(m > month && gameyaPostedFor(g, m)) n++;
+  });
+  return n;
+}
+/* دفع القسط بإيده لشهر معيّن: نفس شكل التسجيل التلقائي بالظبط */
+function gameyaPayManual(id){
+  var g = gameyaById(id); if(!g) return;
+  var sel = document.getElementById("gam_paym_" + id);
+  var m = sel ? String(sel.value || "") : "";
+  if(!validMonth(m)){ __alertT(tw("اختار الشهر الأول", "Pick the month first")); return; }
+  if(!gameyaActive(g, m)){ __alertT(tw("الشهر ده بره مدة الجمعية", "That month is outside the gameya")); return; }
+  if(gameyaIsTurnMonth(g, m)){ __alertT(tw("الشهر ده شهر دورك، مفيش قسط فيه — إنت بتقبض فيه.", "That is one of your turn months: there is no installment, you collect instead.")); return; }
+  if(gameyaPostedFor(g, m)){ __alertT(tw("قسط الشهر ده متسجل خلاص", "This month's installment is already recorded")); return; }
+  var t = addTransaction("expense", g.amount, "التزامات", m + "-01", g.name, "fixed");
+  t.gameyaId = g.id;
+  persist();
+  render();
+}
 function gameyaPaidTotal(g, month){ return gameyaPaidCount(g, month) * g.amount; }
 /* إجمالي اللي هيدفعه على الجمعية كلها (لو عدد الشهور معروف) */
 function gameyaTotal(g){ return (g.months > 0) ? gameyaPayMonths(g, null).length * g.amount : null; }
@@ -3283,6 +3306,11 @@ function renderGameyaCards(){
     }
     /* شهور الدفع */
     var payM = gameyaPayMonths(g, null);
+    if(!(g.months > 0)){
+      c += '<div class="small"><b>' + tw("بتدفع في: ", "You pay in: ") + '</b>'
+        + monthLabel(g.startMonth) + ' ' + tw("وكمان كل شهر بعدها، لحد ما تحدد عدد الشهور.", "and every month after, until you set the number of months.") + '</div>';
+      payM = [];
+    }
     if(payM.length){
       var showM = payM.length > 12 ? payM.slice(0, 12) : payM;
       c += '<div class="small"><b>' + tw("بتدفع في: ", "You pay in: ") + '</b>'
@@ -3302,6 +3330,30 @@ function renderGameyaCards(){
       var payAll = gameyaPayMonthsCount(g);
       var pct = payAll > 0 ? Math.min(100, Math.round(paidCount / payAll * 1000) / 10) : 0;
       c += barHtml(pct);
+    }
+    /* دفع القسط بإيده */
+    var allMonths = [];
+    if(g.startMonth){
+      var gEnd = gameyaEnd(g), mm = g.startMonth, gg = 0;
+      while(gg++ < (gEnd ? 240 : 12)){
+        if(gEnd && mm > gEnd) break;
+        allMonths.push(mm);                 /* كل الشهور، وأدواره بتظهر معطّلة بسببها */
+        mm = prevNext(mm)[1];
+      }
+    }
+    if(allMonths.length){
+      var firstUnpaid = null;
+      allMonths.forEach(function(m){ if(!firstUnpaid && !gameyaPostedFor(g, m) && !gameyaIsTurnMonth(g, m)) firstUnpaid = m; });
+      c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px">'
+        + '<select id="gam_paym_' + g.id + '" style="flex:1;min-width:120px">'
+        + allMonths.map(function(m){
+            var paid = gameyaPostedFor(g, m);
+            var isTurn = gameyaIsTurnMonth(g, m);
+            var lab = monthLabel(m) + (isTurn ? tw(" (دورك · قبض)", " (your turn · collect)") : (paid ? tw(" (مسجل ✓)", " (recorded ✓)") : ''));
+            return '<option value="' + m + '"' + ((isTurn || paid) ? ' disabled' : '') + (m === firstUnpaid ? ' selected' : '') + '>' + lab + '</option>';
+          }).join('')
+        + '</select>'
+        + '<button type="button" onclick="gameyaPayManual(' + g.id + ')">' + tw("دفع القسط ", "Pay installment ") + fmt(g.amount) + '</button></div>';
     }
     c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">'
       + '<input id="gam_months_' + g.id + '" dir="ltr" inputmode="numeric" style="flex:1;min-width:90px" value="' + (g.months > 0 ? g.months : '') + '" placeholder="' + tw("عدد الشهور = عدد الأفراد", "months = members") + '">'
@@ -3461,7 +3513,7 @@ function renderDebts(){
     + '<label>' + tw("أدوارك (أرقام الشهور اللي بتقبض فيها، مثال: 3، 6):", "Your turns (month numbers you collect in, e.g. 3, 6):") + '</label><input id="f_gam_turns" dir="ltr" inputmode="numeric" placeholder="3، 6">'
     + '<label>' + tw("المبلغ اللي بتقبضه في الدور:", "Amount you collect on your turn:") + '</label><input id="f_gam_payout" dir="ltr" inputmode="decimal" placeholder="10000">'
     + '<label>' + tw("ملاحظة (اختياري، مثال: 2,000 × نصيبين):", "Note (optional, e.g. 2,000 x two shares):") + '</label><input id="f_gam_note">'
-    + '<p class="small">' + tw("القسط بيتسجل لوحده أول ما يجي شهره (زي المصاريف الشهرية) وبيتخصم من «تقدر تصرف النهاردة»، ومش بيتحسب مرتين. القبض بيتحسب هنا ومش بيتزود كدخل عشان ميكبّرش رقم النهاردة.",
+    + '<p class="small">' + tw("القسط بيتسجل لوحده أول ما يجي شهره (زي المصاريف الشهرية)، أو تسجله بإيدك من كارت الجمعية. في الحالتين بيتخصم من «تقدر تصرف النهاردة» مرة واحدة بس. القبض بيتحسب هنا ومش بيتزود كدخل عشان ميكبّرش رقم النهاردة.",
         "The installment records itself when its month arrives (like the monthly expenses) and comes off you-can-spend-today, and it is not counted twice. The payout is tracked here and is not added as income, so it does not raise today's figure.") + '</p>'
     + '</div>'
     + '<div id="f_debt_total_wrap"><label>' + tw("المبلغ المتبقي دلوقتي:", "Amount remaining now:") + '</label><input id="f_debt_total" dir="ltr" inputmode="decimal" placeholder="5000"></div>'
@@ -3923,7 +3975,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v81", "Version 2026-12-29 · v81") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v82", "Version 2026-12-29 · v82") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -6868,6 +6920,66 @@ if(location.search.indexOf("selftest") >= 0){
       eq(state.gameyat[0].name, "جمعية العيلة");
       view = "debts"; render();
       eq(Array.prototype.filter.call(document.querySelectorAll("#app .card"), function(c){ return c.textContent.indexOf("(جمعية)") >= 0; }).length, 1);
+      window.alert = oa; window.confirm = oc;
+      reset();
+    });
+    t("gameya: pay by hand once per month, same shape as the automatic one", function(){
+      reset();
+      state.lang = "ar";
+      var oa = window.alert, oc = window.confirm;
+      var alerts = [];
+      window.alert = function(m){ alerts.push(String(m)); };
+      window.confirm = function(){ return true; };
+      var cur = currentMonth();
+      var start = prevNext(prevNext(cur)[0])[0];      /* بدأت قبل شهرين */
+      state.gameyat = [{id: 1, name: "Test circle", amount: 400000, startMonth: start, months: 6, turns: [5, 6], payout: 800000}];
+      postRecurring();                                 /* التسجيل التلقائي للشهور اللي عدّت */
+      var auto = state.transactions.filter(function(x){ return x.gameyaId === 1; });
+      eq(auto.length, 3);
+      view = "debts"; render();
+      /* الشهور المسجلة مابتتكررش */
+      var sel = document.getElementById("gam_paym_1");
+      eq(!!sel, true);
+      var posted = gameyaPostedFor(gameyaById(1), start);
+      eq(posted, true);
+      var n0 = state.transactions.length;
+      sel.value = start;
+      gameyaPayManual(1);
+      eq(state.transactions.length, n0);               /* مفيش تسجيل تاني لنفس الشهر */
+      eq(alerts.length, 1);
+      /* شهر جاي: بيتسجل بتاريخ الشهر نفسه مش تاريخ النهاردة */
+      var future = prevNext(cur)[1];
+      sel.value = future;
+      var before = spendableToday().cash;
+      gameyaPayManual(1);
+      var t = state.transactions.filter(function(x){ return x.gameyaId === 1 && x.date.slice(0,7) === future; })[0];
+      eq(!!t, true);
+      eq(t.type, "expense");
+      eq(t.category, "التزامات");
+      eq(t.nature, "fixed");
+      eq(t.amount, 400000);
+      eq(t.date, future + "-01");
+      eq(t.date.slice(0,7) !== todayStr().slice(0,7), true);   /* التاريخ بيتبع الشهر مش يوم الدوس */
+      eq(before - spendableToday().cash, 400000);                /* الحركة اتخصمت مرة واحدة بس */
+      /* الشهر المسجل بدري مابيتحسبش التزام تاني ولا بيتسجل تلقائي */
+      eq(committedThisMonth(future).total, 0);
+      postRecurring();
+      eq(state.transactions.filter(function(x){ return x.gameyaId === 1 && x.date.slice(0,7) === future; }).length, 1);
+      /* الشهر المسجل بدري بيتحسب في «دفعت» */
+      var g = gameyaById(1);
+      var payAll = gameyaPayMonths(g, null).length;
+      eq(payAll, 4);                                    /* 6 شهور وأدواره 5 و6 */
+      eq(gameyaPaidCount(g, cur), 3 + 1);
+      /* شهر الدور ممنوع */
+      var turnM = gameyaTurnMonth(g, 5);
+      var n1 = state.transactions.length;
+      view = "debts"; render();
+      sel = document.getElementById("gam_paym_1");
+      sel.value = turnM;
+      gameyaPayManual(1);
+      eq(state.transactions.length, n1);
+      eq(alerts.length, 2);
+      eq(alerts[1].indexOf("دورك") >= 0, true);
       window.alert = oa; window.confirm = oc;
       reset();
     });
