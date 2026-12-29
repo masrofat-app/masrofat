@@ -72,7 +72,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ك</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 ل</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -995,11 +995,11 @@ function acctOptions(sel){
 function renderTransferSection(){
   return '<hr><h3>' + tw("تحويل بين الحسابات", "Transfer between accounts") + '</h3>'
     + '<p class="small">' + tw("سحب كاش من بنك أو إيداع كاش في بنك: بينقص من حساب ويزود التاني بالظبط، ومش بيتحسب مصروف ولا دخل في أي تقرير أو ميزانية.", "Cash withdrawal from a bank or cash deposit into one: it reduces one account and adds the exact same amount to the other, and never counts as expense or income in any report or budget.") + '</p>'
-    + '<label>' + tw("من:", "From:") + '</label><select id="f_tr_from">' + acctOptions("بنك C") + '</select>'
+    + '<label>' + tw("من:", "From:") + '</label><select id="f_tr_from" onchange="updateTrFeeVisibility()">' + acctOptions("بنك C") + '</select>'
     + '<label>' + tw("إلى:", "To:") + '</label><select id="f_tr_to">' + acctOptions("نقدي") + '</select>'
     + '<label>' + tw("المبلغ:", "Amount:") + '</label><input id="f_tr_amount" dir="ltr" inputmode="decimal" placeholder="500">'
     + '<label>' + tw("التاريخ:", "Date:") + '</label><input id="f_tr_date" type="date" dir="ltr" value="' + todayStr() + '">'
-    + '<label>' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label><input id="f_tr_fee" dir="ltr" inputmode="decimal" placeholder="0.00">'
+    + '<div id="tr_fee_wrap"><label>' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label><input id="f_tr_fee" dir="ltr" inputmode="decimal" placeholder="0.00"></div>'
     + '<label>' + tw("ملاحظة (اختياري):", "Note (optional):") + '</label><input id="f_tr_note" placeholder="' + tw("مثال: سحب كاش من ATM", "e.g. ATM cash withdrawal") + '">'
     + '<p><button class="main" onclick="saveTransfer()">' + tw("حفظ التحويل", "Save transfer") + '</button></p>';
 }
@@ -1018,7 +1018,7 @@ function saveTransfer(){
   if(!validDate(date)){ __alertT(tw("التاريخ غير صالح", "Invalid date")); return; }
   var note = document.getElementById("f_tr_note").value.trim();
   var fee = 0;
-  var feeTxt = String((document.getElementById("f_tr_fee") || {}).value || "").trim();
+  var feeTxt = feeAllowed(fromAcct) ? String((document.getElementById("f_tr_fee") || {}).value || "").trim() : "";
   if(feeTxt){
     try{ fee = parseAmount(feeTxt); }catch(e){ __alertT("الرسوم: " + e.message); return; }
   }
@@ -1546,7 +1546,7 @@ function renderAdd(){
     + '<label>الفئة (اختر أو اكتب فئة جديدة)</label>'
     + '<input id="f_category" list="cats" required value="' + (t ? esc(t.category) : '') + '">'
     + '<datalist id="cats"></datalist>'
-    + '<div id="fee_wrap"' + (type === "expense" ? '' : ' style="display:none"') + '>'
+    + '<div id="fee_wrap"' + ((type === "expense" && feeAllowed(t ? (t.bank || "") : "")) ? '' : ' style="display:none"') + '>'
     + '<label>رسوم التحويل (اختياري)</label>'
     + '<input id="f_fee" dir="ltr" inputmode="decimal" placeholder="0.00" value="' + (t && t.fee ? fmt(t.fee) : '') + '">'
     + '<p class="small">بتتخصم من الحساب زيادة عن المبلغ، وبتتحسب مصروف في فئة «رسوم».</p></div>'
@@ -1555,7 +1555,7 @@ function renderAdd(){
     + '<label>الساعة (اختياري)</label>'
     + '<input id="f_time" type="time" value="' + (t ? (t.time || '') : nowTime()) + '">'
     + '<label>منين؟ (كاش ولا بنك)</label>'
-    + '<select id="f_bank">'
+    + '<select id="f_bank" onchange="updateFeeVisibility()">'
     + '<option value=""' + (!(t && t.bank) ? " selected" : "") + '>نقدي (كاش)</option>'
     + '<option value="بنك A"' + (t && t.bank==="بنك A" ? " selected" : "") + '>بنك A</option>'
     + '<option value="بنك C"' + (t && t.bank==="بنك C" ? " selected" : "") + '>بنك C</option>'
@@ -1594,10 +1594,22 @@ function fillCats(){
   }).join("");
 }
 
+/* الرسوم على البنك بس: مفيش خانة رسوم لكاش */
+function feeAllowed(bank){ return !!bank && bank !== "نقدي"; }
+function updateFeeVisibility(){
+  var typeEl = document.getElementById("f_type");
+  var bankEl = document.getElementById("f_bank");
+  var fw = document.getElementById("fee_wrap");
+  if(fw) fw.style.display = (typeEl && typeEl.value === "expense" && feeAllowed(bankEl && bankEl.value)) ? "" : "none";
+}
+function updateTrFeeVisibility(){
+  var fromEl = document.getElementById("f_tr_from");
+  var fw = document.getElementById("tr_fee_wrap");
+  if(fw) fw.style.display = feeAllowed(fromEl && fromEl.value) ? "" : "none";
+}
 function onTypeChange(){
   fillCats();
-  var fw = document.getElementById("fee_wrap");
-  if(fw) fw.style.display = (document.getElementById("f_type").value === "expense") ? "" : "none";
+  updateFeeVisibility();
   if(!editingId){
     document.getElementById("f_nature").value =
       document.getElementById("f_type").value === "income" ? "fixed" : "variable";
@@ -1625,7 +1637,7 @@ function saveTransaction(ev){
     if(bank) tx.bank = bank; else delete tx.bank;
     if(timeVal) tx.time = timeVal; else delete tx.time;
     var fee = 0;
-    if(fields.type === "expense"){
+    if(fields.type === "expense" && feeAllowed(bank)){
       var feeEl = document.getElementById("f_fee");
       var feeTxt = feeEl ? String(feeEl.value || "").trim() : "";
       if(feeTxt){
@@ -3442,7 +3454,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 ك", "Version 2026-12-29 K") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-29 ل", "Version 2026-12-29 L") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5285,6 +5297,9 @@ if(location.search.indexOf("selftest") >= 0){
       eq(monthReport(currentMonth()).expense, 107000);
       eq(feesMonth(currentMonth()), 7000);
       eq(buildCsv(currentMonth()).indexOf("الرسوم") >= 0, true);
+      eq(feeAllowed("بنك A"), true);          /* البنك بس */
+      eq(feeAllowed(""), false);              /* كاش */
+      eq(feeAllowed("نقدي"), false);
       view = "home"; render();
       eq(document.body.textContent.indexOf("الرسوم") >= 0, true);
     });
