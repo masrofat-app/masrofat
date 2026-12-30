@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-30 · v95</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-30 · v95.1</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -2979,9 +2979,9 @@ function cardMinOf(c){
   var pct = c.minPct > 0 ? c.minPct : 0;
   var floor = c.minFloor > 0 ? c.minFloor : 0;
   var m = 0;
-  /* الحد الأدنى اللي مكتوب على الكارت (رقم البنك) هو الأول، والنسبة بتتستخدم لو المبلغ الثابت فاضي */
-  if(c.minPay > 0) m = c.minPay;
-  else if(pct > 0) m = Math.round(bal * pct / 100);
+  /* الحد الأدنى نسبة من الرصيد (زي البنك)، والمبلغ الثابت بيتستخدم لو مفيش نسبة */
+  if(pct > 0) m = Math.round(bal * pct / 100);
+  else if(c.minPay > 0) m = c.minPay;
   if(floor > m) m = floor;
   return Math.min(bal, m);
 }
@@ -3066,24 +3066,30 @@ function setDebtRemaining(d, target){
 /* أرقام الكارتين اللي هو قالها (2026-12-30): كارت H = HSBC Platinum، كارت N = Next Bank (valU).
    بتتكتب مرة واحدة على الكارتين الموجودين بالفعل، وبعد كده هو اللي بيحدث الأرقام. */
 function seedCardPlans(){
-  if(state.cardPlanSeed === "2026-12-30") return false;
+  if(state.cardPlanSeed === "2026-12-30b") return false;
   var seed = {
     "كارت H": {bal: 2965587, mo: 4.42, stmt: 9, due: 3, minPct: 5, minFloor: 5000},
-    "كارت N": {bal: 3264500, mo: 4.20, stmt: 4, due: 29, minPct: 10.6, minFloor: 0}
+    "كارت N": {bal: 3264500, mo: 4.20, stmt: 4, due: 29, minPct: 9.43, minFloor: 0}
   };
+  /* النسخة الأولى كتبت 10.6% لكارت N؛ التانية بتصلّح النسبة بس ومبتلمسش حاجة هو عدلها */
+  var second = state.cardPlanSeed === "2026-12-30";
   var hit = false;
   (state.debts || []).forEach(function(d){
     if(!d || d.type !== "card") return;
     var nm = String(d.name || "").replace(/\s+/g, " ").trim();
     var p = seed[nm];
     if(!p) return;
+    if(second){
+      if(nm === "كارت N" && d.minPct === 10.6){ d.minPct = p.minPct; hit = true; }
+      return;
+    }
     setDebtRemaining(d, p.bal);
     d.stmtDay = p.stmt; d.dueDay = p.due;
     d.rateMo = p.mo; d.rate = Math.round(p.mo * 12 * 100) / 100;
     d.minPct = p.minPct; d.minFloor = p.minFloor; d.planOn = true;
     hit = true;
   });
-  if(hit) state.cardPlanSeed = "2026-12-30";
+  if(!second || hit) state.cardPlanSeed = "2026-12-30b";
   return hit;
 }
 function setCardsTotal(){
@@ -3831,7 +3837,7 @@ function renderDebts(){
             + '<input id="cfloor_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minFloor > 0 ? money2(d.minFloor) : '') + '" placeholder="' + tw("أرضية", "floor") + '" style="width:74px">'
           + '</div>'
           + '<div style="margin-top:4px"><button type="button" onclick="saveCardPlan(' + d.id + ')">' + tw("حفظ أرقام الكارت", "Save card numbers") + '</button></div>'
-          + '<div class="small">' + tw("حدّث الرصيد بعد كل كشف، والفايدة الشهرية زي ما البنك بيقولها (مثال: 4.42). الحد الأدنى اللي مكتوب على الكارت هو اللي بيتحسب، والنسبة والأرضية بيشتغلوا لو المبلغ الثابت فاضي.", "Update the balance after each statement, and the monthly rate as the bank quotes it (e.g. 4.42). The fixed minimum written on the card is what counts; the share and the floor apply only when that amount is empty.") + '</div>'
+          + '<div class="small">' + tw("حدّث الرصيد بعد كل كشف، والفايدة الشهرية زي ما البنك بيقولها (مثال: 4.42). الحد الأدنى بيتحسب نسبة من الرصيد كل شهر، فبينزل لوحده مع الرصيد. الأرضية بتمسك لو النسبة أقل منها، والمبلغ الثابت بيشتغل لو النسبة فاضية.", "Update the balance after each statement, and the monthly rate as the bank quotes it (e.g. 4.42). The minimum is worked out as a share of the balance each month, so it falls with the balance. The floor applies when that share is smaller, and the fixed amount applies only when the share is empty.") + '</div>'
           + '</div>';
       }
       if(!isCard && d.monthly > 0){
@@ -4377,7 +4383,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-30 · v95", "Version 2026-12-30 · v95") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-30 · v95.1", "Version 2026-12-30 · v95.1") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -7824,13 +7830,13 @@ if(location.search.indexOf("selftest") >= 0){
       eq(debtRemaining(h), 2965587);
       eq(debtRemaining(n), 3264500);
       eq(h.rateMo, 4.42); eq(h.stmtDay, 9); eq(h.dueDay, 3); eq(h.minPct, 5); eq(h.minFloor, 5000);
-      eq(n.rateMo, 4.2); eq(n.stmtDay, 4); eq(n.dueDay, 29); eq(n.minPct, 10.6);
+      eq(n.rateMo, 4.2); eq(n.stmtDay, 4); eq(n.dueDay, 29); eq(n.minPct, 9.43);
       eq(o.total, 500000);
       eq(cardMinOf(cardList().filter(function(c){ return c.id === 1; })[0]), 148279);
       h.stmtDay = 12;
       eq(seedCardPlans(), false);
       eq(debtById(1).stmtDay, 12);
-      eq(state.cardPlanSeed, "2026-12-30");
+      eq(state.cardPlanSeed, "2026-12-30b");
     });
     t("card plan: the panel shows both cards, and changing the total re-splits by itself", function(){
       reset();
@@ -7898,26 +7904,28 @@ if(location.search.indexOf("selftest") >= 0){
       eq(debtRemaining(debtById(2)), 3264500);
       state.lang = "ar";
     });
-    t("card plan: the fixed minimum written on the card wins over the percentage", function(){
+    t("card plan: the minimum is a share of the balance, with the fixed amount as the fallback", function(){
       reset();
-      eq(cardMinOf({bal: 2965587, minPay: 150752, minPct: 5, minFloor: 5000}), 150752);
-      eq(cardMinOf({bal: 3264500, minPay: 345499, minPct: 10.6, minFloor: 0}), 345499);
+      eq(cardMinOf({bal: 2965587, minPay: 150752, minPct: 5, minFloor: 5000}), 148279);
+      eq(cardMinOf({bal: 3264500, minPay: 345499, minPct: 9.43, minFloor: 0}), 307842);
       eq(cardMinOf({bal: 1000000, minPay: 0, minPct: 5, minFloor: 5000}), 50000);
+      eq(cardMinOf({bal: 100000, minPay: 70000, minPct: 0}), 70000);
+      eq(cardMinOf({bal: 100000, minPay: 70000, minPct: 5, minFloor: 8000}), 8000);
     });
-    t("card plan: his two cards split 6,000 into 2,545.01 and 3,454.99", function(){
+    t("card plan: his two cards split 6,000 by their percentage minimums", function(){
       reset();
       state.debts = [
         {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, rateMo: 4.42, rate: 53.04,
          minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, planOn: true,
          interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
         {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 345499, rateMo: 4.2, rate: 50.4,
-         minPct: 10.6, minFloor: 0, stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
+         minPct: 9.43, minFloor: 0, stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
       ];
       state.cardsTotal = 600000;
       eq(debtRemaining(debtById(1)), 2965587);
       var a = cardAllocate(cardList(), 600000);
-      eq(a.byId[1], 254501);
-      eq(a.byId[2], 345499);
+      eq(a.byId[1], 292158);
+      eq(a.byId[2], 307842);
       eq(debtDue(debtById(1)) + debtDue(debtById(2)), 600000);
       var proj = cardProjection(cardList(), 600000);
       if(proj.stuck) throw new Error("the plan is stuck at 6,000");
