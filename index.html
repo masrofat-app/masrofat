@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-29 · v94</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-30 · v95</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -129,7 +129,7 @@ var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs"
 function defaultState(){
   return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], debts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
-          openingBalances:{},openingSince:null,payday:0,bills:[],acctNames:{},savingsAccts:["كارت T"],gameyat:[]};
+          openingBalances:{},openingSince:null,payday:0,bills:[],acctNames:{},savingsAccts:["كارت T"],gameyat:[],cardsTotal:600000,cardPlanSeed:null};
 }
 function loadState(){
   try{
@@ -162,6 +162,8 @@ function migrate(){
   if(!state.groups["دخان"]){ state.groups["دخان"] = "wants"; changed = true; }
   if(!Array.isArray(state.accounts)){ state.accounts = []; changed = true; }
   if(!Array.isArray(state.debts)){ state.debts = []; changed = true; }
+  /* أرقام خطة الكارتين بتتكتب مرة واحدة على الكارتين الموجودين بالفعل */
+  if(seedCardPlans()) changed = true;
   if(!Array.isArray(state.savingsAccts) || !state.savingsAccts.length){ state.savingsAccts = ["كارت T"]; changed = true; }
   if(!Array.isArray(state.gameyat)){ state.gameyat = []; changed = true; }
   /* نسخة قديمة كانت بتسجل تحويل «بره حساباتي». الفلوس دي بقت في حساب F Y،
@@ -1298,6 +1300,16 @@ function committedThisMonth(month){
     committed += r.amount;
     list.push({name: r.name, amount: r.amount, est: false});
   });
+  /* كروت الخطة: دفعة الشهر بتتحسب التزام لحد ما تتسجل، وبعدها المصروف بيحل مكانها */
+  cardList().forEach(function(c){
+    var alloc = cardAllocate(cardList(), cardsMonthlyTotal());
+    var due = alloc.byId[c.id] || 0;
+    if(!(due > 0)) return;
+    var leftToPay = Math.max(0, due - debtPaidSum({id: c.id}, month));
+    if(!(leftToPay > 0)) return;
+    committed += leftToPay;
+    list.push({name: c.name, amount: leftToPay, est: false, card: true, dueDate: cardDayIn(month, c.dueDay)});
+  });
   (state.bills || []).forEach(function(b){
     if(!billActive(b, month)) return;
     if(billActual(b, month)) return;
@@ -1469,7 +1481,7 @@ function spendBreakdownHtml(s){
   if(s.committed > 0){
     h += '<div class="sub">' + tw("ناقص الالتزامات اللي لسه هتتدفع الشهر ده: ", "minus commitments still to be paid this month: ")
       + '<b>' + numIso(fmt(s.committed)) + '</b> ('
-      + s.clist.map(function(c){ return esc(c.name) + ' ' + numIso(fmt(c.amount)) + (c.est ? tw(" تقديري", " estimate") : ''); }).join(' + ') + ')</div>';
+      + s.clist.map(function(c){ return esc(c.name) + ' ' + numIso(fmt(c.amount)) + (c.est ? tw(" تقديري", " estimate") : '') + (c.dueDate ? tw(" يستحق " + dayMonthLabel(c.dueDate), " due " + dayMonthLabel(c.dueDate)) : ''); }).join(' + ') + ')</div>';
   }
   if(s.goal > 0){
     h += '<div class="sub">' + tw("ناقص هدف الادخار اللي لسه ماتحوش: ", "minus the savings goal not saved yet: ")
@@ -2923,7 +2935,203 @@ function debtRemaining(d){
 /* المبلغ الشهري المتوقع: قسط ثابت = المبلغ الشهري، كارت = الحد الأدنى */
 /* عزل الرقم عشان ترتيبه مايتقلبش جوه سطر عربي */
 function numIso(s){ return '<span dir="ltr" style="unicode-bidi:isolate">' + s + '</span>'; }
-function debtDue(d){ return d.type === "card" ? (d.minPay || 0) : (d.monthly || 0); }
+function debtDue(d){
+  if(d.type !== "card") return d.monthly || 0;
+  if(!d.planOn) return d.minPay || 0;        /* كارت مش داخل خطة الدفع: زي الأول بالحد الأدنى */
+  var a = cardAllocate(cardList(), cardsMonthlyTotal());
+  return a.byId[d.id] || 0;
+}
+/* ================= خطة دفع الكروت =================
+   كل كارت عليه: رصيد، فايدة شهرية، يوم كشف حساب، يوم سداد، وقاعدة الحد الأدنى (نسبة + أرضية).
+   وفيه مبلغ واحد بيتدفع كل شهر على الكارتين (state.cardsTotal، افتراضي 6,000).
+   التطبيق بيوزعه لوحده: كل كارت بياخد الحد الأدنى بتاعه، والباقي بيروح للكارت الأعلى فايدة،
+   ولما الكارت الأعلى يخلص الباقي كله بيروح للتاني. وكل ده بيتحسب من الأرصدة كل مرة. */
+function cardsMonthlyTotal(){ return state.cardsTotal > 0 ? state.cardsTotal : 600000; }
+function normDigits(s){
+  return String(s == null ? "" : s)
+    .replace(/[٠-٩]/g, function(ch){ return String("٠١٢٣٤٥٦٧٨٩".indexOf(ch)); })
+    .replace(/٫/g, ".").replace(/٬/g, "").trim();
+}
+function cardDayOk(n){ return isFinite(n) && n >= 1 && n <= 31; }
+function cardDayIn(month, day){ return cardDayOk(day) ? isoDay(month, Math.min(day, daysInMonth(month))) : ""; }
+function cardDueDate(d, month){ return (d && d.type === "card") ? cardDayIn(month, d.dueDay) : ""; }
+function cardStmtDate(d, month){ return (d && d.type === "card") ? cardDayIn(month, d.stmtDay) : ""; }
+function dayMonthLabel(iso){
+  if(!iso) return "";
+  return parseInt(iso.slice(8, 10), 10) + " " + MONTH_NAMES[state.lang === "en" ? "en" : "ar"][parseInt(iso.slice(5, 7), 10) - 1];
+}
+function monthPlus(ym, n){
+  var y = parseInt(ym.slice(0, 4), 10), m = parseInt(ym.slice(5, 7), 10) - 1 + n;
+  y += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+  return y + "-" + (m < 10 ? "0" : "") + (m + 1);
+}
+/* الفايدة الشهرية: بنخزنها في rateMo، و rate بيفضل سنوي لبقية الحسابات القديمة */
+function cardRateMo(d){
+  if(!d) return 0;
+  if(d.rateMo > 0) return Math.round(d.rateMo * 100) / 100;
+  if(d.rate > 0) return Math.round(d.rate / 12 * 100) / 100;
+  return 0;
+}
+/* الحد الأدنى لكل كارت: نسبة من الرصيد، وأرضية بالمبلغ (زي 50 جنيه) */
+function cardMinOf(c){
+  var bal = Math.max(0, c.bal || 0);
+  if(bal <= 0) return 0;
+  var pct = c.minPct > 0 ? c.minPct : 0;
+  var floor = c.minFloor > 0 ? c.minFloor : 0;
+  var m = 0;
+  /* الحد الأدنى اللي مكتوب على الكارت (رقم البنك) هو الأول، والنسبة بتتستخدم لو المبلغ الثابت فاضي */
+  if(c.minPay > 0) m = c.minPay;
+  else if(pct > 0) m = Math.round(bal * pct / 100);
+  if(floor > m) m = floor;
+  return Math.min(bal, m);
+}
+/* الكروت اللي لسه عليها فلوس، الأعلى فايدة الأول (ولو اتساووا: الأكبر رصيد) */
+function cardList(){
+  var out = [];
+  debtsOf("owe").forEach(function(d){
+    if(d.type !== "card" || !d.planOn) return;
+    var bal = debtRemaining(d);
+    if(bal <= 0) return;
+    out.push({id: d.id, name: d.name, bal: bal, mo: cardRateMo(d), minPct: d.minPct || 0,
+              minFloor: d.minFloor || 0, minPay: d.minPay || 0, stmtDay: d.stmtDay || 0, dueDay: d.dueDay || 0});
+  });
+  out.sort(function(a, b){ return (b.mo - a.mo) || (b.bal - a.bal); });
+  return out;
+}
+/* توزيع المبلغ: الحد الأدنى لكل كارت، والباقي للأعلى فايدة لحد ما رصيده يخلص */
+function cardAllocate(list, total){
+  var byId = {}, left = Math.max(0, total || 0), i, c;
+  list.forEach(function(x){ byId[x.id] = 0; });
+  list.forEach(function(x){
+    var m = Math.min(cardMinOf(x), left);
+    byId[x.id] = m; left -= m;
+  });
+  for(i = 0; i < list.length && left > 0; i++){
+    c = list[i];
+    var room = Math.max(0, c.bal - byId[c.id]);
+    var add = Math.min(room, left);
+    byId[c.id] += add; left -= add;
+  }
+  return {byId: byId, total: Math.max(0, total || 0), left: left};
+}
+/* كل كارت في سطر: اسمه، دفعته الشهر ده، وتاريخ السداد بتاعه */
+function cardPlanRows(month){
+  var list = cardList(), alloc = cardAllocate(list, cardsMonthlyTotal()), rows = [];
+  list.forEach(function(c){
+    var due = alloc.byId[c.id] || 0;
+    if(!(due > 0)) return;
+    rows.push({id: c.id, name: c.name, amount: due, paid: debtPaidSum({id: c.id}, month),
+               dueDate: cardDayIn(month, c.dueDay), stmtDate: cardDayIn(month, c.stmtDay)});
+  });
+  return rows;
+}
+function cardPlanTotal(month){
+  var total = 0;
+  cardPlanRows(month).forEach(function(r){ total += r.amount; });
+  return total;
+}
+/* صورة السداد: كل شهر بياخد فايدته، والدفعة بتتخصم، لحد ما الرصيد يخلص */
+function cardProjection(list, total){
+  var st = list.map(function(c){
+    return {id: c.id, name: c.name, bal: c.bal, start: c.bal, mo: c.mo, minPct: c.minPct, minFloor: c.minFloor,
+            minPay: c.minPay, months: 0, interest: 0, done: false};
+  });
+  var totalInt = 0, months = 0, rows = [], stuck = false, guard = 0;
+  while(guard++ < 600){
+    var live = st.filter(function(c){ return c.bal > 0; });
+    if(!live.length) break;
+    var alloc = cardAllocate(live, total);
+    var row = {month: months + 1, pay: {}, charge: {}, bal: {}};
+    var progress = false;
+    st.forEach(function(c){
+      if(c.bal <= 0){ row.pay[c.id] = 0; row.charge[c.id] = 0; row.bal[c.id] = 0; return; }
+      var charge = c.mo > 0 ? Math.round(c.bal * c.mo / 100) : 0;
+      var pay = Math.min(alloc.byId[c.id] || 0, c.bal + charge);
+      c.bal = Math.max(0, c.bal + charge - pay);
+      c.interest += charge; totalInt += charge;
+      row.pay[c.id] = pay; row.charge[c.id] = charge; row.bal[c.id] = c.bal;
+      if(pay > 0) progress = true;
+      if(c.bal <= 0 && !c.done){ c.done = true; c.months = months + 1; }
+    });
+    rows.push(row);
+    months++;
+    if(!progress){ stuck = true; break; }
+  }
+  return {cards: st, months: months, totalInt: totalInt, rows: rows, stuck: stuck};
+}
+/* بنظبط «المتبقي» على الرقم بالظبط، وسجل الفوايد والدفعات بيفضل زي ما هو */
+function setDebtRemaining(d, target){
+  d.total = Math.max(0, target - debtInterestSum(d) + debtPrincipalPaid(d));
+}
+/* أرقام الكارتين اللي هو قالها (2026-12-30): كارت H = HSBC Platinum، كارت N = Next Bank (valU).
+   بتتكتب مرة واحدة على الكارتين الموجودين بالفعل، وبعد كده هو اللي بيحدث الأرقام. */
+function seedCardPlans(){
+  if(state.cardPlanSeed === "2026-12-30") return false;
+  var seed = {
+    "كارت H": {bal: 2965587, mo: 4.42, stmt: 9, due: 3, minPct: 5, minFloor: 5000},
+    "كارت N": {bal: 3264500, mo: 4.20, stmt: 4, due: 29, minPct: 10.6, minFloor: 0}
+  };
+  var hit = false;
+  (state.debts || []).forEach(function(d){
+    if(!d || d.type !== "card") return;
+    var nm = String(d.name || "").replace(/\s+/g, " ").trim();
+    var p = seed[nm];
+    if(!p) return;
+    setDebtRemaining(d, p.bal);
+    d.stmtDay = p.stmt; d.dueDay = p.due;
+    d.rateMo = p.mo; d.rate = Math.round(p.mo * 12 * 100) / 100;
+    d.minPct = p.minPct; d.minFloor = p.minFloor; d.planOn = true;
+    hit = true;
+  });
+  if(hit) state.cardPlanSeed = "2026-12-30";
+  return hit;
+}
+function setCardsTotal(){
+  var el = document.getElementById("f_cards_total");
+  var v = 0;
+  try{ v = parseAmount(normDigits(el ? el.value : "")); }
+  catch(e){ __alertT(e.message); return; }
+  state.cardsTotal = v; persist(); render();
+}
+/* تعديل أرقام الكارت من على الكارت نفسه، من غير ما تعيد بناء حاجة */
+function saveCardPlan(id){
+  var d = debtById(id); if(!d || d.type !== "card") return;
+  var balEl = document.getElementById("cbal_" + id), rEl = document.getElementById("crate_" + id),
+      sEl = document.getElementById("cstmt_" + id), uEl = document.getElementById("cdue_" + id),
+      pEl = document.getElementById("cpct_" + id), fEl = document.getElementById("cfloor_" + id);
+  var bal = null, rateMo = 0, stmtDay = 0, dueDay = 0, minPct = 0, minFloor = 0;
+  try{
+    var bv = normDigits(balEl ? balEl.value : "");
+    if(bv) bal = parseAmount(bv);
+  }catch(e){ __alertT(e.message); return; }
+  var sv = normDigits(sEl ? sEl.value : ""), uv = normDigits(uEl ? uEl.value : "");
+  if(sv){
+    stmtDay = parseInt(sv, 10);
+    if(!(stmtDay >= 1 && stmtDay <= 31)){ __alertT(tw("يوم كشف الحساب لازم يكون من 1 لـ 31", "The statement day must be 1 to 31")); return; }
+  }
+  if(uv){
+    dueDay = parseInt(uv, 10);
+    if(!(dueDay >= 1 && dueDay <= 31)){ __alertT(tw("يوم السداد لازم يكون من 1 لـ 31", "The due day must be 1 to 31")); return; }
+  }
+  var rv = normDigits(rEl ? rEl.value : ""), pv = normDigits(pEl ? pEl.value : ""), fv = normDigits(fEl ? fEl.value : "");
+  if(rv){
+    rateMo = parseFloat(rv);
+    if(!(rateMo > 0 && rateMo <= 20)){ __alertT(tw("الفايدة الشهرية لازم تكون من 0 لـ 20", "The monthly rate must be between 0 and 20")); return; }
+  }
+  if(pv){
+    minPct = parseFloat(pv);
+    if(!(minPct > 0 && minPct <= 100)){ __alertT(tw("نسبة الحد الأدنى لازم تكون من 0 لـ 100", "The minimum percentage must be between 0 and 100")); return; }
+  }
+  if(fv){
+    try{ minFloor = parseAmount(fv); }catch(e){ __alertT(e.message); return; }
+  }
+  if(bal != null) setDebtRemaining(d, bal);
+  if(rateMo > 0){ d.rateMo = rateMo; d.rate = Math.round(rateMo * 12 * 100) / 100; }
+  d.stmtDay = stmtDay; d.dueDay = dueDay;
+  d.minPct = minPct; d.minFloor = minFloor;
+  d.planOn = true;
+  persist(); render();
+}
 /* قسط ثابت: كام قسط باقي وإمتى بينتهي (الشهر اللي فيه آخر قسط). بيتحدث مع كل دفعة */
 function debtEndInfo(d, todayIso){
   if((d.type !== "inst" && d.type !== "borrowed") || !(d.monthly > 0)) return null;
@@ -3031,6 +3239,7 @@ function saveDebt(){
   var name = document.getElementById("f_debt_name").value.trim();
   if(!name){ __alertT(tw("اكتب الاسم", "Enter a name")); return; }
   var total, monthly = 0, minPay = 0, rate = 0, months = 0, paidBefore = 0, start = "", curPaid = "", hasInt = false, principalV = 0;
+  var stmtDay = 0, dueDay = 0, minPct = 0, minFloor = 0, rateMo = 0;
   try{
     var totalStr = document.getElementById("f_debt_total").value.trim();
     if(ty === "inst" || ty === "borrowed"){
@@ -3079,15 +3288,39 @@ function saveDebt(){
     if(ty === "card"){
       var mn = document.getElementById("f_debt_min").value.trim();
       minPay = mn ? parseAmount(mn) : 0;
-      var rv = document.getElementById("f_debt_rate").value.trim().replace(/[٠-٩]/g, function(d){ return String("٠١٢٣٤٥٦٧٨٩".indexOf(d)); }).replace("٫", ".");
+      var rv = normDigits(document.getElementById("f_debt_rate").value);
       if(rv){
-        rate = parseFloat(rv);
-        if(!(rate > 0 && rate <= 200)){ __alertT(tw("نسبة الفايدة السنوية لازم تكون من 0 لـ 200", "Annual interest rate must be between 0 and 200")); return; }
+        rateMo = parseFloat(rv);
+        if(!(rateMo > 0 && rateMo <= 20)){ __alertT(tw("الفايدة الشهرية لازم تكون من 0 لـ 20", "The monthly rate must be between 0 and 20")); return; }
+        rate = Math.round(rateMo * 12 * 100) / 100;
       }
+      var stEl = document.getElementById("f_debt_stmt");
+      var stv = normDigits(stEl ? stEl.value : "");
+      if(stv){
+        stmtDay = parseInt(stv, 10);
+        if(!(stmtDay >= 1 && stmtDay <= 31)){ __alertT(tw("يوم كشف الحساب لازم يكون من 1 لـ 31", "The statement day must be 1 to 31")); return; }
+      }
+      var udEl = document.getElementById("f_debt_due");
+      var udv = normDigits(udEl ? udEl.value : "");
+      if(udv){
+        dueDay = parseInt(udv, 10);
+        if(!(dueDay >= 1 && dueDay <= 31)){ __alertT(tw("يوم السداد لازم يكون من 1 لـ 31", "The due day must be 1 to 31")); return; }
+      }
+      var mpEl = document.getElementById("f_debt_minpct");
+      var mpv = normDigits(mpEl ? mpEl.value : "");
+      if(mpv){
+        minPct = parseFloat(mpv);
+        if(!(minPct > 0 && minPct <= 100)){ __alertT(tw("نسبة الحد الأدنى لازم تكون من 0 لـ 100", "The minimum percentage must be between 0 and 100")); return; }
+      }
+      var mfEl = document.getElementById("f_debt_minfloor");
+      var mfv = normDigits(mfEl ? mfEl.value : "");
+      if(mfv) minFloor = parseAmount(mfv);
     }
   }catch(e){ __alertT(e.message); throw e; }
   if(["card","inst","lent","borrowed"].indexOf(ty) < 0) ty = "card";
-  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, hasInt: hasInt, principal: principalV, start: start, paidBefore: paidBefore, curPaid: curPaid, norm: true, interest: [], repayments: []});
+  state.debts.push({id: state.nextId++, type: ty, name: name, total: total, monthly: monthly, minPay: minPay, rate: rate, months: months, hasInt: hasInt, principal: principalV, start: start, paidBefore: paidBefore, curPaid: curPaid, norm: true, interest: [], repayments: [],
+                    stmtDay: stmtDay, dueDay: dueDay, minPct: minPct, minFloor: minFloor, rateMo: rateMo,
+                    planOn: ty === "card" && (minPct > 0 || stmtDay > 0 || dueDay > 0)});
   persist(); render();
 }
 function payDebt(id){
@@ -3428,7 +3661,8 @@ function monthObligations(month){
     var due = Math.min(debtDue(d), rem);
     var p = debtPaidSum(d, month);
     if(!(due > 0) && !(p > 0)) return;
-    items.push({kind: "debt", name: d.name, label: debtTypeLabel(d.type), due: due, paid: p});
+    items.push({kind: "debt", name: d.name, label: debtTypeLabel(d.type), due: due, paid: p,
+                card: d.type === "card", dueDate: d.type === "card" ? cardDueDate(d, month) : ""});
     total += due;
     paid += p;
   });
@@ -3466,10 +3700,77 @@ function renderMonthCounter(month, oweTotal, intTotal){
     +   '<div class="sub">' + tw("مدفوع ", "paid ") + numIso(fmt(o.paid)) + tw(" · فاضل ", " · left ") + numIso(fmt(o.left)) + '</div>'
     + '</div>'
     + (o.items.length ? '<div class="sub">' + o.items.map(function(it){
-        return esc(it.name) + ' ' + numIso(fmt(it.due)) + (it.paid >= it.due && it.due > 0 ? ' ✓' : (it.paid > 0 ? ' (' + numIso(fmt(it.paid)) + ')' : ''));
+        return esc(it.name) + ' ' + numIso(fmt(it.due)) + (it.dueDate ? ' (' + tw("يستحق ", "due ") + dayMonthLabel(it.dueDate) + ')' : '') + (it.paid >= it.due && it.due > 0 ? ' ✓' : (it.paid > 0 ? ' (' + numIso(fmt(it.paid)) + ')' : ''));
       }).join(' · ') + '</div>' : '')
     + '<div class="sub">' + tw("المصاريف الشهرية والفواتير مش داخلة في رقم الشهر (في أقسامها).", "Monthly expenses and bills are not part of the monthly figure (they have their own sections).") + '</div>'
     + '</div>';
+  return h;
+}
+/* ============ لوحة خطة الكروت ============
+   بتتحسب كل مرة من الأرصدة والمبلغ الشهري، فلو حدث رصيد أو المبلغ الأرقام بتتغير لوحدها. */
+function renderCardsPlan(month){
+  var list = cardList();
+  if(!list.length) return '';
+  var total = cardsMonthlyTotal();
+  var alloc = cardAllocate(list, total);
+  var proj = cardProjection(list, total);
+  var h = '<h3>' + tw("خطة دفع الكروت", "Card payment plan") + '</h3>';
+  h += '<div class="card light" style="background:#eef2f7;color:#1a1a2e;margin-bottom:10px">'
+    + '<div style="font-weight:700">' + tw("المبلغ اللي بتدفعه كل شهر على الكارتين", "Total you pay each month on the two cards") + '</div>'
+    + '<div style="display:flex;gap:6px;align-items:center;margin-top:4px"><input id="f_cards_total" dir="ltr" inputmode="decimal" value="' + money2(total) + '" style="flex:1;min-width:90px">'
+    + '<button type="button" onclick="setCardsTotal()">' + tw("حفظ", "Save") + '</button></div>'
+    + '<div class="small">' + tw("التطبيق بيوزع المبلغ لوحده: كل كارت بياخد الحد الأدنى بتاعه، والباقي بيروح للكارت الأعلى فايدة، ولما يخلص الباقي كله بيروح للتاني. مش محتاج تحسب حاجة بنفسك.",
+        "The app splits it itself: each card gets its minimum, the rest goes to the higher-rate card, and once that one clears everything goes to the other. You do not work anything out yourself.") + '</div>'
+    + '</div>';
+  list.forEach(function(c){
+    var pay = alloc.byId[c.id] || 0;
+    var min = cardMinOf(c);
+    var extra = Math.max(0, pay - min);
+    var charge = c.mo > 0 ? Math.round(c.bal * c.mo / 100) : 0;
+    var after = Math.max(0, c.bal + charge - pay);
+    var dStr = cardDayIn(month, c.dueDay), sStr = cardDayIn(month, c.stmtDay);
+    h += '<div class="card light" style="background:#eef2f7;color:#1a1a2e;margin-bottom:8px">'
+      + '<div style="font-weight:700">' + esc(c.name) + '</div>'
+      + '<div>' + tw("المطلوب الشهر ده: ", "Due this month: ") + '<b>' + fmt(pay) + '</b>'
+        + (extra > 0
+            ? tw(" (الحد الأدنى ", " (minimum ") + numIso(fmt(min)) + tw(" + ", " + ") + numIso(fmt(extra)) + tw(" فوقه)", " on top of it)")
+            : tw(" (الحد الأدنى)", " (the minimum)"))
+        + (dStr ? ' · ' + tw("يستحق ", "due ") + '<b>' + dayMonthLabel(dStr) + '</b>' : '') + '</div>'
+      + '<div class="small">' + tw("الرصيد دلوقتي: ", "Balance now: ") + fmt(c.bal)
+        + tw(" · فايدة الشهر: ", " · this month's charge: ") + fmt(charge)
+        + tw(" · الرصيد بعد الدفعة: ", " · balance after it: ") + '<b>' + fmt(after) + '</b></div>'
+      + (sStr ? '<div class="small">' + tw("كشف الحساب: ", "Statement: ") + dayMonthLabel(sStr) + '</div>' : '')
+      + '</div>';
+  });
+  h += '<div class="card net" style="margin-bottom:10px"><div>' + tw("صورة السداد", "Payoff picture") + '</div>';
+  if(proj.stuck){
+    h += '<div class="sub">' + tw("بالمبلغ ده الفوايد بتاكل الدفعة والرصيد مش بينزل. لازم مبلغ أكبر.",
+      "At this amount the charges eat the payment and the balance never falls. It needs a bigger amount.") + '</div>';
+  } else {
+    proj.cards.forEach(function(c){
+      h += '<div class="sub">' + esc(c.name) + ': ' + (c.start <= 0
+        ? tw("بيخلص الشهر ده", "clears this month")
+        : tw("باقي ", "about ") + numIso(String(c.months)) + tw(" شهر · بيخلص ", " months · clears ") + '<b>' + monthLabel(monthPlus(month, Math.max(0, c.months - 1))) + '</b>') + '</div>';
+    });
+    h += '<div class="sub">' + tw("إجمالي الفوايد اللي لسه هتدفعها: ", "Total interest still to pay: ") + '<b>' + fmt(proj.totalInt) + '</b></div>';
+    h += '<div class="sub">' + tw("الأرقام دي بتتغير لوحدها لما تحدّث رصيد أو المبلغ الشهري.", "These numbers change by themselves when you update a balance or the monthly amount.") + '</div>';
+  }
+  h += '</div>';
+  var rows = proj.rows.slice(0, 36);
+  if(rows.length){
+    h += '<details><summary>' + tw("شهر بشهر (" + rows.length + " شهر)", "Month by month (" + rows.length + " months)") + '</summary>'
+      + '<div class="tablewrap"><table><tr><th>' + tw("الشهر", "Month") + '</th>'
+      + proj.cards.map(function(c){ return '<th>' + esc(c.name) + '</th>'; }).join('')
+      + '</tr>';
+    rows.forEach(function(r){
+      h += '<tr><td>' + monthLabel(monthPlus(month, r.month - 1)) + '</td>'
+        + proj.cards.map(function(c){
+            return '<td>' + numIso(fmt(r.pay[c.id] || 0)) + '<br><span class="small">' + numIso(fmt(r.bal[c.id] || 0)) + '</span></td>';
+          }).join('')
+        + '</tr>';
+    });
+    h += '</table></div><p class="small">' + tw("الرقم الكبير هو الدفعة، والتحته الرصيد بعدها.", "The big number is the payment; the balance after it sits underneath.") + '</p></details>';
+  }
   return h;
 }
 function renderDebts(){
@@ -3491,6 +3792,7 @@ function renderDebts(){
     + '<div class="card income">' + tw("ليك عند الناس", "Owed to you") + '<div class="num">' + fmt(lentTotal) + '</div></div>'
     + '</div>';
   h += renderMonthCounter(month, oweTotal, intTotal);
+  h += renderCardsPlan(month);
   var rep = monthReport(month);
   var bud = (state.budgets[month] || {})["التزامات"];
   var spentObl = 0;
@@ -3504,9 +3806,34 @@ function renderDebts(){
       + '<div>' + tw("المتبقي: ", "Remaining: ") + '<b>' + fmt(rem) + '</b> ' + tw("من ", "of ") + fmt(d.total + (isLent ? 0 : intSum)) + '</div>';
     if(!isLent){
       c += '<div class="small">' + tw("دفعة الشهر ده: ", "This month's payment: ") + fmt(paidM)
-        + (due ? tw(" من ", " of ") + fmt(due) + ' ' + (isCard ? tw("(الحد الأدنى)", "(minimum)") : tw("(القسط)", "(installment)")) : '') + '</div>';
-      if(isCard) c += '<div class="small">' + tw("الفوايد اللي اتضافت لحد دلوقتي: ", "Interest added so far: ") + '<b>' + fmt(intSum) + '</b>'
-        + (d.rate > 0 ? ' · ' + tw("فايدة سنوية ", "annual rate ") + d.rate + '%' : '') + '</div>';
+        + (due ? tw(" من ", " of ") + fmt(due) + ' ' + (isCard ? (d.planOn ? tw("(الدفعة الشهرية)", "(the planned payment)") : tw("(الحد الأدنى)", "(minimum)")) : tw("(القسط)", "(installment)")) : '') + '</div>';
+      if(isCard){
+        var moRate = cardRateMo(d);
+        var payNow = debtDue(d);
+        var chargeNow = moRate > 0 ? Math.round(rem * moRate / 100) : 0;
+        var dStr = cardDueDate(d, month), sStr = cardStmtDate(d, month);
+        var minNow = cardMinOf({bal: rem, minPct: d.minPct, minFloor: d.minFloor, minPay: d.minPay});
+        c += '<div class="small">' + tw("الفوايد اللي اتضافت لحد دلوقتي: ", "Interest added so far: ") + '<b>' + fmt(intSum) + '</b>'
+          + (moRate > 0 ? ' · ' + tw("فايدة شهرية ", "monthly rate ") + numIso(moRate.toFixed(2)) + '%'
+              + tw(" (سنوية ", " (annual ") + numIso((moRate * 12).toFixed(2)) + '%)' : '') + '</div>';
+        c += '<div class="small" style="background:#fff;border-radius:8px;padding:6px;margin-top:4px"><b>' + tw("خطة الكارت", "Card plan") + '</b>'
+          + '<div>' + tw("المطلوب من الكارت الشهر ده: ", "This month's payment: ") + '<b>' + fmt(payNow) + '</b>'
+            + tw(" · الحد الأدنى ", " · minimum ") + numIso(fmt(minNow)) + '</div>'
+          + '<div>' + (sStr ? tw("كشف الحساب: ", "Statement: ") + '<b>' + dayMonthLabel(sStr) + '</b>' : tw("كشف الحساب: مش محدد", "Statement: not set"))
+            + ' · ' + (dStr ? tw("السداد: ", "Due: ") + '<b>' + dayMonthLabel(dStr) + '</b>' : tw("السداد: مش محدد", "Due: not set")) + '</div>'
+          + '<div>' + tw("الرصيد بعد دفعة الشهر ده: ", "Balance after this month's payment: ") + '<b>' + fmt(Math.max(0, rem + chargeNow - payNow)) + '</b></div>'
+          + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px">'
+            + '<input id="cbal_' + d.id + '" dir="ltr" inputmode="decimal" value="' + money2(rem) + '" placeholder="' + tw("الرصيد", "balance") + '" style="flex:1;min-width:84px">'
+            + '<input id="crate_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (moRate > 0 ? moRate.toFixed(2) : '') + '" placeholder="' + tw("فايدة شهرية %", "monthly %") + '" style="width:82px">'
+            + '<input id="cstmt_' + d.id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.stmtDay) ? d.stmtDay : '') + '" placeholder="' + tw("يوم الكشف", "statement day") + '" style="width:74px">'
+            + '<input id="cdue_' + d.id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.dueDay) ? d.dueDay : '') + '" placeholder="' + tw("يوم السداد", "due day") + '" style="width:74px">'
+            + '<input id="cpct_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minPct > 0 ? d.minPct : '') + '" placeholder="' + tw("حد أدنى %", "min %") + '" style="width:74px">'
+            + '<input id="cfloor_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minFloor > 0 ? money2(d.minFloor) : '') + '" placeholder="' + tw("أرضية", "floor") + '" style="width:74px">'
+          + '</div>'
+          + '<div style="margin-top:4px"><button type="button" onclick="saveCardPlan(' + d.id + ')">' + tw("حفظ أرقام الكارت", "Save card numbers") + '</button></div>'
+          + '<div class="small">' + tw("حدّث الرصيد بعد كل كشف، والفايدة الشهرية زي ما البنك بيقولها (مثال: 4.42). الحد الأدنى اللي مكتوب على الكارت هو اللي بيتحسب، والنسبة والأرضية بيشتغلوا لو المبلغ الثابت فاضي.", "Update the balance after each statement, and the monthly rate as the bank quotes it (e.g. 4.42). The fixed minimum written on the card is what counts; the share and the floor apply only when that amount is empty.") + '</div>'
+          + '</div>';
+      }
       if(!isCard && d.monthly > 0){
         var totalPaid = debtPaidSum(d);
         var pct = d.total > 0 ? Math.min(100, Math.round(totalPaid / d.total * 1000) / 10) : 0;
@@ -3596,8 +3923,13 @@ function renderDebts(){
     + '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="f_debt_curpaid" style="width:auto"> ' + tw("قسط الشهر ده اتدفع قبل ما أستخدم التطبيق", "This month's installment was already paid (before the app)") + '</label>'
     + '<p class="small">' + tw("لو كتبت تاريخ البداية والمدة، التطبيق يحسب لوحده كام قسط عدّى. ولو كتبت العدد بإيدك هيستخدمه هو. ده مجرد عدّ ومبيتسجلش كمصروف ومبيمسش الميزانية.", "With a start date and duration the app counts the installments already passed. If you type the number yourself, that is used instead. It is only a count: nothing is recorded as an expense and the budget is untouched.") + '</p>'
     + '<p class="small">' + tw("لو كتبت القسط والمدة وسيبت «المبلغ المتبقي» فاضي، التطبيق يحسبه (القسط × عدد الشهور). ولو القسط شغال بقاله شهور اكتب المتبقي دلوقتي.", "If you enter the installment and duration and leave \"Amount remaining\" empty, the app computes it (installment x months). If the plan is already running, enter what remains now.") + '</p></div>'
-    + '<div id="f_debt_card_wrap" style="display:none"><label>' + tw("الحد الأدنى للدفع (اختياري):", "Minimum payment (optional):") + '</label><input id="f_debt_min" dir="ltr" inputmode="decimal" placeholder="300">'
-    + '<label>' + tw("الفايدة السنوية % (اختياري):", "Annual interest % (optional):") + '</label><input id="f_debt_rate" dir="ltr" inputmode="decimal" placeholder="36"></div>'
+    + '<div id="f_debt_card_wrap" style="display:none"><label>' + tw("الحد الأدنى بمبلغ ثابت (اختياري):", "Fixed minimum amount (optional):") + '</label><input id="f_debt_min" dir="ltr" inputmode="decimal" placeholder="300">'
+    + '<label>' + tw("الفايدة الشهرية % (اختياري، زي ما البنك بيقولها):", "Monthly interest % (optional, as the bank quotes it):") + '</label><input id="f_debt_rate" dir="ltr" inputmode="decimal" placeholder="4.42">'
+    + '<label>' + tw("الحد الأدنى نسبة من الرصيد % (اختياري):", "Minimum as a share of the balance % (optional):") + '</label><input id="f_debt_minpct" dir="ltr" inputmode="decimal" placeholder="5">'
+    + '<label>' + tw("أرضية الحد الأدنى (اختياري):", "Minimum floor (optional):") + '</label><input id="f_debt_minfloor" dir="ltr" inputmode="decimal" placeholder="50">'
+    + '<label>' + tw("يوم كشف الحساب (1-31، اختياري):", "Statement day (1-31, optional):") + '</label><input id="f_debt_stmt" dir="ltr" inputmode="numeric" placeholder="9">'
+    + '<label>' + tw("يوم السداد (1-31، اختياري):", "Due day (1-31, optional):") + '</label><input id="f_debt_due" dir="ltr" inputmode="numeric" placeholder="3">'
+    + '<p class="small">' + tw("التطبيق بيحسب دفعة الكارت لوحده من المبلغ الشهري اللي بتحدده في «خطة دفع الكروت» فوق.", "The app works out the card's payment itself from the monthly amount you set in “Card payment plan” above.") + '</p></div>'
     + '<p><button class="main" onclick="saveDebt()">' + tw("حفظ", "Save") + '</button></p>'
     + '<p class="small">' + tw("السلف للمتابعة بس: تسجيل استرداد مبلغ مش بيغير أرصدة حساباتك ولا تقاريرك.", "Loans are for tracking only: recording a repayment does not change your account balances or reports.") + '</p>';
   return h;
@@ -4045,7 +4377,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-29 · v94", "Version 2026-12-29 · v94") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-30 · v95", "Version 2026-12-30 · v95") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5437,7 +5769,7 @@ if(location.search.indexOf("selftest") >= 0){
       document.getElementById("f_debt_name").value = "كارت كريدت";
       document.getElementById("f_debt_total").value = "10000";
       document.getElementById("f_debt_min").value = "500";
-      document.getElementById("f_debt_rate").value = "36";
+      document.getElementById("f_debt_rate").value = "3";
       saveDebt();
       var c = state.debts[0];
       eq(c.minPay, 50000); eq(c.rate, 36);
@@ -7396,6 +7728,219 @@ if(location.search.indexOf("selftest") >= 0){
       var bb2 = bankBalances();
       eq(bb2["بنك A"], 1000000 - 10000 - 500);
       reset();
+    });
+    function cardFixture(){
+      return [
+        {id: 1, type: "card", name: "كارت H", total: 2965587, minPay: 0, rateMo: 4.42, rate: 53.04, planOn: true,
+         minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 0, rateMo: 4.2, rate: 50.4, planOn: true,
+         minPct: 10.6, minFloor: 0, stmtDay: 4, dueDay: 29, interest: [], repayments: []}
+      ];
+    }
+    t("card plan: each card gets its minimum, the rest goes to the higher rate", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 1000000, rateMo: 5, rate: 60, minPct: 5, minFloor: 5000, planOn: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 1000000, rateMo: 4, rate: 48, minPct: 10, minFloor: 0, planOn: true, planOn: true, interest: [], repayments: []}
+      ];
+      var list = cardList();
+      eq(list.length, 2);
+      eq(list[0].name, "كارت H");
+      var a = cardAllocate(list, 200000);
+      eq(a.byId[1], 100000);
+      eq(a.byId[2], 100000);
+      eq(a.left, 0);
+      var b = cardAllocate(list, 120000);
+      eq(b.byId[1], 50000);
+      eq(b.byId[2], 70000);
+      eq(b.left, 0);
+      /* الحد الأدنى = نسبة من الرصيد، والأرضية بتمسك لو النسبة أقل منها */
+      eq(cardMinOf({bal: 1000000, minPct: 5, minFloor: 5000}), 50000);
+      eq(cardMinOf({bal: 100000, minPct: 5, minFloor: 5000}), 5000);
+      eq(cardMinOf({bal: 1000000, minPct: 0, minPay: 70000}), 70000);
+    });
+    t("card plan: once the higher-rate card clears, everything goes to the other", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 100000, rateMo: 5, rate: 60, minPct: 5, minFloor: 5000, planOn: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 1000000, rateMo: 4, rate: 48, minPct: 10, minFloor: 0, planOn: true, planOn: true, interest: [], repayments: []}
+      ];
+      var a = cardAllocate(cardList(), 300000);
+      eq(a.byId[1], 100000);
+      eq(a.byId[2], 200000);
+      /* كارت خلص خلاص: مش بياخد حاجة */
+      state.debts[0].total = 0;
+      var b = cardAllocate(cardList(), 300000);
+      eq(b.byId[1] === undefined ? 0 : b.byId[1], 0);
+      eq(b.byId[2], 300000);
+    });
+    t("card plan: the monthly total is split across both cards, and the due day is each card's own", function(){
+      reset();
+      state.debts = cardFixture();
+      state.cardsTotal = 600000;
+      var list = cardList();
+      var a = cardAllocate(list, cardsMonthlyTotal());
+      eq(a.byId[1] + a.byId[2], 600000);
+      eq(a.byId[1], 253963);            /* الحد الأدنى 1,482.79 + الباقي 1,056.84 */
+      eq(a.byId[2], 346037);            /* الحد الأدنى 10.6% */
+      eq(debtDue(debtById(1)), 253963);
+      eq(debtDue(debtById(2)), 346037);
+      var month = currentMonth();
+      eq(cardDueDate(debtById(1), month), month + "-03");
+      eq(cardDueDate(debtById(2), month), month + "-29");
+      eq(cardDueDate(debtById(2), "2027-02"), "2027-02-28");
+      eq(cardStmtDate(debtById(1), "2027-02"), "2027-02-09");
+    });
+    t("card plan: the payoff picture follows the numbers and moves with the monthly total", function(){
+      reset();
+      state.debts = cardFixture();
+      state.cardsTotal = 600000;
+      var proj = cardProjection(cardList(), 600000);
+      if(proj.stuck) throw new Error("stuck at 6,000");
+      eq(proj.rows.length, proj.months);
+      eq(proj.rows[0].pay[1] + proj.rows[0].pay[2], 600000);
+      var hc = proj.cards.filter(function(c){ return c.id === 1; })[0];
+      var nc = proj.cards.filter(function(c){ return c.id === 2; })[0];
+      if(!(hc.months >= 8 && hc.months <= 24)) throw new Error("HSBC months " + hc.months);
+      if(!(nc.months >= 10 && nc.months <= 36)) throw new Error("Next months " + nc.months);
+      if(!(nc.months >= hc.months)) throw new Error("the cheaper card should not clear first");
+      if(!(proj.totalInt > 0)) throw new Error("no interest in the picture");
+      var last = proj.rows[proj.rows.length - 1];
+      eq(last.bal[1], 0);
+      eq(last.bal[2], 0);
+      var big = cardProjection(cardList(), 900000);
+      if(!(big.months < proj.months)) throw new Error("more money did not shorten the plan");
+      if(!(big.totalInt < proj.totalInt)) throw new Error("more money did not cut the interest");
+    });
+    t("card plan: the seed writes the two existing cards once and never again", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 500000, minPay: 0, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 500000, minPay: 0, interest: [], repayments: []},
+        {id: 3, type: "card", name: "كارت تاني", total: 500000, minPct: 3, interest: [], repayments: []}
+      ];
+      eq(seedCardPlans(), true);
+      var h = debtById(1), n = debtById(2), o = debtById(3);
+      eq(debtRemaining(h), 2965587);
+      eq(debtRemaining(n), 3264500);
+      eq(h.rateMo, 4.42); eq(h.stmtDay, 9); eq(h.dueDay, 3); eq(h.minPct, 5); eq(h.minFloor, 5000);
+      eq(n.rateMo, 4.2); eq(n.stmtDay, 4); eq(n.dueDay, 29); eq(n.minPct, 10.6);
+      eq(o.total, 500000);
+      eq(cardMinOf(cardList().filter(function(c){ return c.id === 1; })[0]), 148279);
+      h.stmtDay = 12;
+      eq(seedCardPlans(), false);
+      eq(debtById(1).stmtDay, 12);
+      eq(state.cardPlanSeed, "2026-12-30");
+    });
+    t("card plan: the panel shows both cards, and changing the total re-splits by itself", function(){
+      reset();
+      state.debts = cardFixture();
+      state.cardsTotal = 600000;
+      view = "debts"; render();
+      if(document.getElementById("app").innerHTML.indexOf("خطة دفع الكروت") < 0) throw new Error("plan panel missing");
+      eq(document.getElementById("f_cards_total").value, "6000.00");
+      var txt = document.getElementById("app").textContent;
+      if(txt.indexOf("يستحق 3 ") < 0) throw new Error("HSBC due date missing");
+      if(txt.indexOf("يستحق 29 ") < 0) throw new Error("Next due date missing");
+      document.getElementById("f_cards_total").value = "8000";
+      setCardsTotal();
+      eq(state.cardsTotal, 800000);
+      eq(debtDue(debtById(1)) + debtDue(debtById(2)), 800000);
+      eq(debtDue(debtById(2)), 346037);          /* كارت N لسه على الحد الأدنى */
+      eq(document.getElementById("f_cards_total").value, "8000.00");
+      state.lang = "en"; render();
+      if(document.getElementById("app").innerHTML.indexOf("Card payment plan") < 0) throw new Error("english panel missing");
+      state.lang = "ar";
+    });
+    t("card plan: both cards count once in the month and drop off when paid", function(){
+      reset();
+      state.openingBalances = {"بنك A": 3000000}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.payday = 0;
+      state.debts = cardFixture();
+      state.cardsTotal = 600000;
+      var cm = committedThisMonth(currentMonth());
+      eq(cm.total, 600000);
+      var names = cm.list.map(function(c){ return c.name; });
+      if(names.indexOf("كارت H") < 0 || names.indexOf("كارت N") < 0) throw new Error("cards missing from the month");
+      eq(spendableToday().committed, 600000);
+      view = "debts"; render();
+      var payH = debtDue(debtById(1));
+      document.getElementById("pay_1").value = money2(payH);
+      document.getElementById("payacct_1").value = "بنك A";
+      payDebt(1);
+      eq(bankBalances()["بنك A"], 3000000 - payH);
+      var after = committedThisMonth(currentMonth());
+      eq(after.list.length, 1);
+      eq(after.list[0].name, "كارت N");
+      eq(after.total, debtDue(debtById(2)));
+      var s2 = spendableToday();
+      eq(s2.cash - s2.committed, 3000000 - payH - debtDue(debtById(2)));
+    });
+    t("card plan: updating the balance recomputes the payment and the payoff", function(){
+      reset();
+      state.debts = cardFixture();
+      state.cardsTotal = 600000;
+      view = "debts"; render();
+      var before = cardProjection(cardList(), cardsMonthlyTotal());
+      document.getElementById("cbal_1").value = "10000";
+      saveCardPlan(1);
+      eq(debtRemaining(debtById(1)), 1000000);
+      var after = cardProjection(cardList(), cardsMonthlyTotal());
+      if(!(after.months < before.months)) throw new Error("payoff did not get shorter");
+      if(!(after.totalInt < before.totalInt)) throw new Error("interest did not fall");
+      var a = cardAllocate(cardList(), 600000);
+      eq(a.byId[1] + a.byId[2], 600000);
+      eq(a.byId[2], 346037);
+      /* الأرقام اللي اتعدلت اتخزنت على نفس الكارت، والكارت التاني مااتغيرش */
+      eq(debtById(1).rateMo, 4.42);
+      eq(debtById(1).stmtDay, 9);
+      eq(debtById(2).name, "كارت N");
+      eq(debtRemaining(debtById(2)), 3264500);
+      state.lang = "ar";
+    });
+    t("card plan: the fixed minimum written on the card wins over the percentage", function(){
+      reset();
+      eq(cardMinOf({bal: 2965587, minPay: 150752, minPct: 5, minFloor: 5000}), 150752);
+      eq(cardMinOf({bal: 3264500, minPay: 345499, minPct: 10.6, minFloor: 0}), 345499);
+      eq(cardMinOf({bal: 1000000, minPay: 0, minPct: 5, minFloor: 5000}), 50000);
+    });
+    t("card plan: his two cards split 6,000 into 2,545.01 and 3,454.99", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, rateMo: 4.42, rate: 53.04,
+         minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, planOn: true,
+         interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 345499, rateMo: 4.2, rate: 50.4,
+         minPct: 10.6, minFloor: 0, stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
+      ];
+      state.cardsTotal = 600000;
+      eq(debtRemaining(debtById(1)), 2965587);
+      var a = cardAllocate(cardList(), 600000);
+      eq(a.byId[1], 254501);
+      eq(a.byId[2], 345499);
+      eq(debtDue(debtById(1)) + debtDue(debtById(2)), 600000);
+      var proj = cardProjection(cardList(), 600000);
+      if(proj.stuck) throw new Error("the plan is stuck at 6,000");
+      if(!(proj.totalInt > 0)) throw new Error("no interest in the picture");
+    });
+    t("card plan: the seed fixes كارت N and leaves كارت H and its interest log alone", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, rate: 0, norm: true,
+         interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 3662380, minPay: 345499, rate: 0, norm: true, interest: [], repayments: []}
+      ];
+      seedCardPlans();
+      eq(debtRemaining(debtById(1)), 2965587);
+      eq(debtInterestSum(debtById(1)), 146573);
+      eq(debtById(1).interest.length, 2);
+      eq(debtById(1).minPay, 150752);
+      eq(debtById(1).rateMo, 4.42);
+      eq(debtRemaining(debtById(2)), 3264500);
+      eq(debtById(2).minPay, 345499);
+      eq(debtById(2).rateMo, 4.2);
+      eq(debtById(1).planOn, true);
+      eq(debtById(2).planOn, true);
     });
     reset();
     var passed = results.filter(function(r){ return r.indexOf("PASS") === 0; }).length;
