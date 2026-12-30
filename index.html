@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-30 · v95.1</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-30 · v95.2</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -164,6 +164,8 @@ function migrate(){
   if(!Array.isArray(state.debts)){ state.debts = []; changed = true; }
   /* أرقام خطة الكارتين بتتكتب مرة واحدة على الكارتين الموجودين بالفعل */
   if(seedCardPlans()) changed = true;
+  /* تصحيح رصيد كارت N لو الجهاز لسه شايل الرقم القديم 36,623.80 */
+  if(fixCardBalanceN()) changed = true;
   if(!Array.isArray(state.savingsAccts) || !state.savingsAccts.length){ state.savingsAccts = ["كارت T"]; changed = true; }
   if(!Array.isArray(state.gameyat)){ state.gameyat = []; changed = true; }
   /* نسخة قديمة كانت بتسجل تحويل «بره حساباتي». الفلوس دي بقت في حساب F Y،
@@ -3092,6 +3094,20 @@ function seedCardPlans(){
   if(!second || hit) state.cardPlanSeed = "2026-12-30b";
   return hit;
 }
+/* تصحيح لمرة واحدة: كارت N كان متسجل بـ 36,623.80 قبل دفعة 1 ديسمبر، والصح 32,645.
+   بيشتغل لو الاسم «كارت N» أو لو الرصيد نفسه لسه 36,623.80، ومبيلمسش أي حاجة هو عدّلها بعد كده. */
+function fixCardBalanceN(){
+  if(state.cardFixN === "2026-12-30") return false;
+  var stale = 3662380, right = 3264500, hit = false;
+  (state.debts || []).forEach(function(d){
+    if(!d || d.type !== "card") return;
+    var nm = String(d.name || "").replace(/\s+/g, " ").trim();
+    if(nm !== "كارت N" && Math.abs(debtRemaining(d) - stale) >= 500) return;
+    if(Math.abs(debtRemaining(d) - stale) < 500){ setDebtRemaining(d, right); hit = true; }
+  });
+  state.cardFixN = "2026-12-30";
+  return hit;
+}
 function setCardsTotal(){
   var el = document.getElementById("f_cards_total");
   var v = 0;
@@ -3727,6 +3743,9 @@ function renderCardsPlan(month){
     + '<button type="button" onclick="setCardsTotal()">' + tw("حفظ", "Save") + '</button></div>'
     + '<div class="small">' + tw("التطبيق بيوزع المبلغ لوحده: كل كارت بياخد الحد الأدنى بتاعه، والباقي بيروح للكارت الأعلى فايدة، ولما يخلص الباقي كله بيروح للتاني. مش محتاج تحسب حاجة بنفسك.",
         "The app splits it itself: each card gets its minimum, the rest goes to the higher-rate card, and once that one clears everything goes to the other. You do not work anything out yourself.") + '</div>'
+    + '<div class="small" style="margin-top:6px;background:#fff;border-radius:8px;padding:6px"><b>' + tw("اللي بتعمله كل شهر:", "What you do each month:") + '</b> '
+    + tw("بعد ما الكشف يجي، اكتب الرصيد الجديد من الكشف في كارت الكارت تحت، ولو الحد الأدنى اتغير اكتبه. الباقي كله التطبيق بيحسبه لوحده.",
+        "When the statement arrives, type the new balance from it on the card below, and the new minimum if it changed. Everything else is worked out for you.") + '</div>'
     + '</div>';
   list.forEach(function(c){
     var pay = alloc.byId[c.id] || 0;
@@ -3828,15 +3847,21 @@ function renderDebts(){
           + '<div>' + (sStr ? tw("كشف الحساب: ", "Statement: ") + '<b>' + dayMonthLabel(sStr) + '</b>' : tw("كشف الحساب: مش محدد", "Statement: not set"))
             + ' · ' + (dStr ? tw("السداد: ", "Due: ") + '<b>' + dayMonthLabel(dStr) + '</b>' : tw("السداد: مش محدد", "Due: not set")) + '</div>'
           + '<div>' + tw("الرصيد بعد دفعة الشهر ده: ", "Balance after this month's payment: ") + '<b>' + fmt(Math.max(0, rem + chargeNow - payNow)) + '</b></div>'
-          + '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:4px">'
-            + '<input id="cbal_' + d.id + '" dir="ltr" inputmode="decimal" value="' + money2(rem) + '" placeholder="' + tw("الرصيد", "balance") + '" style="flex:1;min-width:84px">'
-            + '<input id="crate_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (moRate > 0 ? moRate.toFixed(2) : '') + '" placeholder="' + tw("فايدة شهرية %", "monthly %") + '" style="width:82px">'
-            + '<input id="cstmt_' + d.id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.stmtDay) ? d.stmtDay : '') + '" placeholder="' + tw("يوم الكشف", "statement day") + '" style="width:74px">'
-            + '<input id="cdue_' + d.id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.dueDay) ? d.dueDay : '') + '" placeholder="' + tw("يوم السداد", "due day") + '" style="width:74px">'
-            + '<input id="cpct_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minPct > 0 ? d.minPct : '') + '" placeholder="' + tw("حد أدنى %", "min %") + '" style="width:74px">'
-            + '<input id="cfloor_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minFloor > 0 ? money2(d.minFloor) : '') + '" placeholder="' + tw("أرضية", "floor") + '" style="width:74px">'
+          + '<div style="margin-top:8px">'
+            + '<label for="cbal_' + d.id + '">' + tw("الرصيد الحالي (زي ما هو في الكشف):", "Current balance (as on the statement):") + '</label>'
+            + '<input id="cbal_' + d.id + '" dir="ltr" inputmode="decimal" value="' + money2(rem) + '">'
+            + '<label for="crate_' + d.id + '">' + tw("الفايدة الشهرية %:", "Monthly rate %:") + '</label>'
+            + '<input id="crate_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (moRate > 0 ? moRate.toFixed(2) : '') + '">'
+            + '<label for="cstmt_' + d.id + '">' + tw("يوم كشف الحساب (1-31):", "Statement day (1-31):") + '</label>'
+            + '<input id="cstmt_' + d.id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.stmtDay) ? d.stmtDay : '') + '">'
+            + '<label for="cdue_' + d.id + '">' + tw("يوم السداد (1-31):", "Due day (1-31):") + '</label>'
+            + '<input id="cdue_' + d.id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.dueDay) ? d.dueDay : '') + '">'
+            + '<label for="cpct_' + d.id + '">' + tw("الحد الأدنى % من الرصيد:", "Minimum % of the balance:") + '</label>'
+            + '<input id="cpct_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minPct > 0 ? d.minPct : '') + '">'
+            + '<label for="cfloor_' + d.id + '">' + tw("أرضية الحد الأدنى بالجنيه (اختياري):", "Minimum floor in EGP (optional):") + '</label>'
+            + '<input id="cfloor_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minFloor > 0 ? money2(d.minFloor) : '') + '">'
+            + '<p><button type="button" onclick="saveCardPlan(' + d.id + ')">' + tw("حفظ أرقام الكارت", "Save card numbers") + '</button></p>'
           + '</div>'
-          + '<div style="margin-top:4px"><button type="button" onclick="saveCardPlan(' + d.id + ')">' + tw("حفظ أرقام الكارت", "Save card numbers") + '</button></div>'
           + '<div class="small">' + tw("حدّث الرصيد بعد كل كشف، والفايدة الشهرية زي ما البنك بيقولها (مثال: 4.42). الحد الأدنى بيتحسب نسبة من الرصيد كل شهر، فبينزل لوحده مع الرصيد. الأرضية بتمسك لو النسبة أقل منها، والمبلغ الثابت بيشتغل لو النسبة فاضية.", "Update the balance after each statement, and the monthly rate as the bank quotes it (e.g. 4.42). The minimum is worked out as a share of the balance each month, so it falls with the balance. The floor applies when that share is smaller, and the fixed amount applies only when the share is empty.") + '</div>'
           + '</div>';
       }
@@ -4383,7 +4408,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-30 · v95.1", "Version 2026-12-30 · v95.1") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-30 · v95.2", "Version 2026-12-30 · v95.2") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -7949,6 +7974,46 @@ if(location.search.indexOf("selftest") >= 0){
       eq(debtById(2).rateMo, 4.2);
       eq(debtById(1).planOn, true);
       eq(debtById(2).planOn, true);
+    });
+    t("card plan: the stale كارت N balance is corrected once and nothing else is touched", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 3662380, minPay: 345499, interest: [], repayments: []}
+      ];
+      eq(fixCardBalanceN(), true);
+      eq(debtRemaining(debtById(2)), 3264500);
+      eq(debtRemaining(debtById(1)), 2965587);
+      eq(debtById(2).minPay, 345499);
+      eq(debtInterestSum(debtById(1)), 146573);
+      setDebtRemaining(debtById(2), 3000000);
+      eq(fixCardBalanceN(), false);
+      eq(debtRemaining(debtById(2)), 3000000);
+    });
+    t("card plan: an already-correct balance is left alone", function(){
+      reset();
+      state.debts = [{id: 2, type: "card", name: "كارت N", total: 3264500, interest: [], repayments: []}];
+      eq(fixCardBalanceN(), false);
+      eq(debtRemaining(debtById(2)), 3264500);
+    });
+    t("card plan: the card form is one labelled field per line", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "card", name: "كارت H", total: 2965587, minPay: 150752, rateMo: 4.42, minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, planOn: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 345499, rateMo: 4.2, minPct: 9.43, stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
+      ];
+      view = "debts"; render();
+      var ids = ["cbal_1", "crate_1", "cstmt_1", "cdue_1", "cpct_1", "cfloor_1", "cbal_2", "crate_2", "cstmt_2", "cdue_2", "cpct_2", "cfloor_2"];
+      ids.forEach(function(id){
+        if(!document.getElementById(id)) throw new Error("missing input " + id);
+        if(!document.querySelector('#app label[for="' + id + '"]')) throw new Error("missing label for " + id);
+      });
+      eq(document.getElementById("cbal_1").value, "29655.87");
+      eq(document.getElementById("cpct_1").value, "5");
+      eq(document.getElementById("cstmt_1").value, "9");
+      /* مفيش placeholders مستخبية: كل خانة ليها ليبل */
+      var wrap = document.getElementById("cbal_1").parentNode;
+      eq(wrap.querySelectorAll("input[placeholder]").length, 0);
     });
     reset();
     var passed = results.filter(function(r){ return r.indexOf("PASS") === 0; }).length;
