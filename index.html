@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-30 · v95.2</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2026-12-31 · v95.3</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1373,10 +1373,18 @@ function saveBillActual(id){
   var timeEl = document.getElementById("ba_time_" + id);
   var timeVal = String((timeEl || {}).value || "").trim();
   if(timeVal && !validTime(timeVal)){ __alertT(tw("الساعة لازم تكون بالشكل 14:35", "The time must look like 14:35")); return; }
+  var feeEl = document.getElementById("ba_fee_" + id);
+  var fee = 0;
+  try{
+    var fv = normDigits(feeEl ? feeEl.value : "");
+    if(fv) fee = parseAmount(fv);
+  }catch(e){ __alertT(e.message); return; }
   var t = addTransaction("expense", amount, b.category || "فواتير", todayStr(), b.name, "fixed", timeVal);
   t.billId = b.id;
   var acct = acctEl ? acctEl.value : "";
   if(acct) t.bank = acct; else delete t.bank;
+  /* رسوم التحويل: مصروف في «رسوم»، بتتخصم من الحساب زيادة عن مبلغ الفاتورة */
+  if(fee > 0) t.fee = fee; else delete t.fee;
   persist(); render();
 }
 function renderBillsSection(){
@@ -1404,6 +1412,9 @@ function renderBillsSection(){
           + '<button type="button" onclick="setBillEstimate(' + b.id + ')">' + tw("عدّل التقدير", "Set estimate") + '</button></div>'
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:4px"><input id="ba_amt_' + b.id + '" dir="ltr" inputmode="decimal" style="flex:1;min-width:80px" placeholder="' + tw("المبلغ الفعلي", "actual amount") + '">'
           + '<input id="ba_time_' + b.id + '" type="time" dir="ltr" style="width:auto" value="' + nowTime() + '"></div>'
+          + '<label for="ba_fee_' + b.id + '" class="small">' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label>'
+          + '<input id="ba_fee_' + b.id + '" dir="ltr" inputmode="decimal" placeholder="0.00">'
+          + '<p class="small">' + tw("بتتخصم من الحساب زيادة عن مبلغ الفاتورة، وبتتحسب مصروف في فئة «رسوم». مبلغ الفاتورة نفسه بيفضل زي ما هو.", "It comes off the account on top of the bill, and counts as an expense in «رسوم». The bill amount itself stays as it is.") + '</p>'
           + '<div style="display:flex;gap:6px;align-items:center;margin-top:6px"><select id="ba_acct_' + b.id + '" style="flex:1;min-width:90px">' + acctOptions("نقدي") + '</select>'
           + '<button type="button" onclick="saveBillActual(' + b.id + ')">' + tw("وصلت الفاتورة", "Bill arrived") + '</button></div>';
       }
@@ -4408,7 +4419,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2026-12-30 · v95.2", "Version 2026-12-30 · v95.2") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2026-12-31 · v95.3", "Version 2026-12-31 · v95.3") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -8014,6 +8025,39 @@ if(location.search.indexOf("selftest") >= 0){
       /* مفيش placeholders مستخبية: كل خانة ليها ليبل */
       var wrap = document.getElementById("cbal_1").parentNode;
       eq(wrap.querySelectorAll("input[placeholder]").length, 0);
+    });
+    t("bills: a transfer fee on a bill is separate, counted once, and does not change the bill amount", function(){
+      reset(); state.lang = "ar";
+      state.openingBalances = {"بنك A": 1000000}; state.openingSince = currentMonth();
+      state.savingsTarget = 0; state.payday = 0;
+      state.bills = [{id: 9, name: "كهربا", day: 15, base: 30000, category: "فواتير", est: {}, startMonth: currentMonth()}];
+      view = "add"; render();
+      document.getElementById("ba_amt_9").value = "410";
+      document.getElementById("ba_fee_9").value = "5";
+      document.getElementById("ba_acct_9").value = "بنك A";
+      saveBillActual(9);
+      var t = state.transactions[state.transactions.length - 1];
+      eq(t.amount, 41000);            /* مبلغ الفاتورة زي ما هو */
+      eq(t.fee, 500);                 /* الرسوم لوحدها */
+      eq(t.category, "فواتير");
+      eq(billActual(billById(9), currentMonth()).amount, 41000);
+      eq(bankBalances()["بنك A"], 1000000 - 41000 - 500);
+      eq(feesMonth(currentMonth()), 500);
+      var rep = monthReport(currentMonth());
+      eq(rep.expense, 41500);         /* الاتنين مع بعض في إجمالي المصروف */
+      eq(rep.categories.filter(function(c){ return c.name === "فواتير"; })[0].spent, 41000);
+      eq(rep.categories.filter(function(c){ return c.name === "رسوم"; })[0].spent, 500);
+      /* من غير رسوم: مفيش fee على المعاملة */
+      view = "add"; render();
+      state.bills.push({id: 10, name: "ماية", day: 20, base: 10000, category: "فواتير", est: {}, startMonth: currentMonth()});
+      view = "add"; render();
+      document.getElementById("ba_amt_10").value = "120";
+      document.getElementById("ba_acct_10").value = "";
+      saveBillActual(10);
+      var t2 = state.transactions[state.transactions.length - 1];
+      eq(t2.amount, 12000);
+      eq(t2.fee === undefined, true);
+      eq(feesMonth(currentMonth()), 500);
     });
     reset();
     var passed = results.filter(function(r){ return r.indexOf("PASS") === 0; }).length;
