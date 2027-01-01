@@ -86,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.4</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.5</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1681,7 +1681,7 @@ function renderHome(){
     h += '<p class="small">سجّل دخل الشهر الأول عشان تظهر النسب.</p>';
   }
   h += '<h3>مرتبك الشهري الثابت</h3>'
-    + '<label>المرتب (بالجنيه):</label><input id="f_salary" dir="ltr" inputmode="decimal" value="' + (state.fixedSalary ? (state.fixedSalary / 100) : '') + '" placeholder="17000">'
+    + '<label>المرتب (بالجنيه):</label><input id="f_salary" dir="ltr" inputmode="decimal" value="' + (state.fixedSalary ? (state.fixedSalary / 100) : '') + '" placeholder="12000">'
     + '<p><button class="main" onclick="saveFixedSalary()">حفظ المرتب</button></p>'
     + '<p class="small">قاعدة 50/30/20 بتحسب على الرقم ده كل شهر مهما كان يوم القبض. لو سيبته فاضي هتتحسب على دخل الشهر الفعلي.</p>';
   if(rep.categories.length){
@@ -2406,7 +2406,7 @@ function parseOneSms(msg){
     if(isInternalTransfer(desc)){ itD.internal = true; itD.include = false; }
     return itD;
   }
-  /* بنك C (عربي): تم اضافة 17000.00 جم إلى حساب  يوم 29/11 14:06  - تحويل مرتبات */
+  /* بنك C (عربي): تم اضافة 12000.00 جم إلى حساب  يوم 29/11 14:06  - تحويل مرتبات */
   m = msg.match(/تم\s+(?:إضافة|اضافة|إيداع|ايداع)\s*([\d,]+(?:\.\d+)?)\s*(?:جم|جنيه|egp)?/i);
   if(m && /ال[ىي]\s+حساب/.test(normAlef(msg))){
     var cents3 = Math.round(parseFloat(m[1].replace(/,/g, "")) * 100);
@@ -4680,7 +4680,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.4", "Version 2027-01-01 · v97.4") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.5", "Version 2027-01-01 · v97.5") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
