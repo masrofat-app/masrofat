@@ -81,7 +81,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.6</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.7</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3867,6 +3867,10 @@ function monthObligations(month){
   });
   return {total: total, paid: paid, left: Math.max(0, total - paid), items: items};
 }
+/* سطر في صندوق الفايدة جوه الكارت الأحمر: العنوان في ناحية والمبلغ في ناحية، والرقم معزول عشان مايتقلبش */
+function intSumLine(label, value){
+  return '<div class="debt-line"><span class="nm">' + label + '</span><span class="amt" dir="ltr">' + value + '</span></div>';
+}
 function renderMonthCounter(month, oweTotal, intTotal){
   var o = monthObligations(month);
   var q = debtInterestSummary();
@@ -3880,10 +3884,12 @@ function renderMonthCounter(month, oweTotal, intTotal){
     + (q.any ? '<div id="int_summary" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35)">'
     +   '<div>' + tw("الفايدة اللي لسه عليك", "Interest you still owe") + '</div>'
     +   '<div class="num">' + fmt(q.total) + '</div>'
-    +   '<div class="sub">' + tw("الإجمالي بالفايدة ", "Total including interest ") + numIso(fmt(q.base)) + tw(" بنسبة ", " at ") + pct1(q.pct) + '%</div>'
-    +   '<div class="sub">' + tw("فايدة الأقساط الباقية + فايدة الكروت، وبتزيد لما تدوس «زودت فايدة». للعرض بس ومابتتخصمش من فلوسك مرتين.",
-        "Interest on the remaining installments + card interest; it goes up when you tap add interest. Shown only, not taken from your money twice.") + '</div>'
-    +   (q.cardCount ? '<div class="sub">' + tw("الكروت: بنحسب إن الدفعات بتسدد الفايدة الأول.", "Cards: payments are assumed to clear interest first.") + '</div>' : '')
+    +   (q.inst > 0 ? intSumLine(tw("فايدة الأقساط الباقية", "Interest on the installments left"), fmt(q.inst)) : '')
+    +   (q.card > 0 ? intSumLine(tw("فايدة الكروت", "Card interest"), fmt(q.card)) : '')
+    +   intSumLine(tw("الإجمالي بالفايدة", "Total including interest"), fmt(q.base))
+    +   intSumLine(tw("نسبة الفايدة من الإجمالي", "Interest share of the total"), pct1(q.pct) + '%')
+    +   '<div class="sub">' + tw("للعرض بس، ومابتتخصمش من فلوسك مرتين.", "Shown only, not taken from your money twice.") + '</div>'
+    +   (q.cardCount ? '<div class="sub">' + tw("الكروت: الدفعات بتسدد الفايدة الأول، والفايدة بتزيد لما تدوس «زودت فايدة».", "Cards: payments clear interest first, and interest goes up when you tap add interest.") + '</div>' : '')
     + '</div>' : '')
     + '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35)">'
     +   '<div>' + tw("أقساط ", "Installments in ") + monthLabel(month) + '</div>'
@@ -4589,7 +4595,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.6", "Version 2027-01-01 · v95.6") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.7", "Version 2027-01-01 · v95.7") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
