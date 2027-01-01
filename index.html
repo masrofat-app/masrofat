@@ -86,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.1</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -4163,7 +4163,7 @@ function renderDebts(){
             }
             if(!ii.inside){
               /* المتبقي أقل من القسط × الأقساط الباقية: أصل بس، والفايدة برا المتبقي فبتتحسب معاه مرة واحدة */
-              c += '<div style="color:#b45309">' + tw("المتبقي المسجل " + fmt(ii.rem) + " أقل من " + ii.left + " قسط × " + fmt(d.monthly) + " = " + fmt(ii.payTotal) + "، يعني المتبقي أصل بس والفايدة مش جواه: اللي هتدفعه على القسط ده " + fmt(ii.totalToPay) + " (" + fmt(ii.rem) + " أصل + " + fmt(ii.remTotalInt) + " فايدة).", "Recorded remaining " + fmt(ii.rem) + " is less than " + ii.left + " x " + fmt(d.monthly) + " = " + fmt(ii.payTotal) + ", so the remaining is principal only and the interest is not inside it: what you will pay on this installment is " + fmt(ii.totalToPay) + " (" + fmt(ii.rem) + " principal + " + fmt(ii.remTotalInt) + " interest).") + '</div>';
+              c += '<div style="color:#b45309">' + tw("المتبقي المسجل " + fmt(ii.rem) + " أقل من " + ii.left + " قسط × " + fmt(d.monthly) + " = " + fmt(ii.payTotal) + "، يعني المتبقي أصل بس والفايدة مش جواه: اللي هتدفعه على القسط ده " + fmt(ii.totalToPay) + " (" + fmt(ii.principalLeft) + " أصل + " + fmt(ii.remTotalInt) + " فايدة).", "Recorded remaining " + fmt(ii.rem) + " is less than " + ii.left + " x " + fmt(d.monthly) + " = " + fmt(ii.payTotal) + ", so the remaining is principal only and the interest is not inside it: what you will pay on this installment is " + fmt(ii.totalToPay) + " (" + fmt(ii.rem) + " principal + " + fmt(ii.remTotalInt) + " interest).") + '</div>';
             } else if(ii.fromPlan){
               c += '<div>' + tw("المتبقي " + fmt(ii.rem) + " = الأصل " + fmt(ii.principalLeft) + " + الفايدة " + fmt(ii.remTotalInt) + "، يعني الفايدة جوه المتبقي مش مضافة عليه.", "Remaining " + fmt(ii.rem) + " = principal " + fmt(ii.principalLeft) + " + interest " + fmt(ii.remTotalInt) + ", so the interest is inside the remaining, not added on top.") + '</div>';
             } else if(!(ii.remTotalInt > 0)){
@@ -4697,7 +4697,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97", "Version 2027-01-01 · v97") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.1", "Version 2027-01-01 · v97.1") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
