@@ -86,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.8</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.9</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3182,7 +3182,7 @@ function debtEndInfo(d, todayIso){
   if(sm && d.months > 0){ sched = sm; for(var j = 1; j < d.months && j < 600; j++) sched = prevNext(sched)[1]; }
   return {left: left, end: end, done: false, paidCount: k, start: sm || null, sched: sched, mismatch: mismatch};
 }
-/* القسط فيه فايدة: عرض بس. لو فيه أصل القسط الأصلي نقسمه على المدة، وإلا نقسم المتبقي (الأصل) على الأقساط الباقية */
+/* القسط فيه فايدة: عرض بس. الفايدة بتتحسب من خطة القسط (أصل القسط والمدة) لو معروفة، وإلا من المتبقي (زي الأول) */
 /* معدل الفايدة الشهري من الأصل P والقسط M وعدد الأقساط n (معادلة القسط الثابت، بالتقسيم المتكرر). تقريبي */
 function annuityRate(P, M, n){
   if(!(P > 0) || !(M > 0) || !(n >= 1) || M * n <= P) return null;
@@ -3200,10 +3200,8 @@ function pct1(x){ return (Math.round(x * 10) / 10).toFixed(1); }
 function debtIntInfo(d, ei){
   if(!d.hasInt || !(d.monthly > 0) || !ei || !(ei.left > 0)) return null;
   var rem = debtRemaining(d);
-  var r = {remPart: Math.round(rem / ei.left), left: ei.left, rem: rem};
-  r.remInt = d.monthly - r.remPart;
-  r.remTotalInt = d.monthly * ei.left - rem;
-  if(r.remTotalInt > 0 && rem > 0){ r.remPct = r.remTotalInt / rem * 100; r.remRate = annuityRate(rem, d.monthly, ei.left); }
+  var r = {left: ei.left, rem: rem, payTotal: d.monthly * ei.left};
+  /* خطة القسط الأصلية (الأصل والمدة): منها بس بنعرف فايدة القسط الواحد */
   if(d.principal > 0 && d.months > 0){
     r.p0 = d.principal;
     r.planPart = Math.round(d.principal / d.months);
@@ -3211,37 +3209,64 @@ function debtIntInfo(d, ei){
     r.planTotalInt = d.monthly * d.months - d.principal;
     if(r.planTotalInt > 0){ r.planPct = r.planTotalInt / d.principal * 100; r.planRate = annuityRate(d.principal, d.monthly, d.months); }
   }
+  /* المتبقي المسجل فيه الفايدة ولا أصل بس؟ لو قريب من القسط × الأقساط الباقية يبقى الفايدة جواه */
+  var tol = Math.max(2, Math.round(d.monthly / 100));
+  r.inside = rem >= r.payTotal - tol;
+  if(r.planInt > 0){
+    /* الفايدة من الخطة: فايدة القسط × الأقساط الباقية، مش من قسمة المتبقي */
+    r.fromPlan = true;
+    r.remInt = r.planInt;
+    r.remPart = r.planPart;
+    r.remTotalInt = r.planInt * ei.left;
+    r.principalLeft = Math.max(0, rem - (r.inside ? r.remTotalInt : 0));
+    r.remPct = r.planPct;
+    r.remRate = r.planRate;
+  } else {
+    /* الخطة مش معروفة: بنقسم المتبقي على الأقساط الباقية (زي الأول) ونقول إن ده من غير خطة */
+    r.fromPlan = false;
+    r.remPart = Math.round(rem / ei.left);
+    r.remInt = d.monthly - r.remPart;
+    r.remTotalInt = Math.max(0, r.payTotal - rem);
+    r.principalLeft = rem;
+    if(r.remTotalInt > 0 && rem > 0){ r.remPct = r.remTotalInt / rem * 100; r.remRate = annuityRate(rem, d.monthly, ei.left); }
+  }
+  /* اللي هتدفعه على البند: الأصل الباقي + الفايدة الباقية. الفايدة اللي جوه المتبقي بتتحسب مرة واحدة */
+  r.totalToPay = r.principalLeft + r.remTotalInt;
   return r;
 }
-/* الفايدة اللي لسه عليك (عرض بس): الأقساط اللي فيها فايدة = القسط × الأقساط الباقية - المتبقي (بتنقص مع كل دفعة)،
+/* الفايدة اللي لسه عليك (عرض بس): الأقساط اللي فيها فايدة = فايدة القسط × الأقساط الباقية (من الخطة)،
    والكروت = الفايدة اللي اتضافت ناقص الدفعات (بنعتبر الدفعات بتسدد الفايدة الأول)، بحد أقصى متبقي الكارت */
 function debtInterestSummary(){
-  var r = {inst: 0, instCount: 0, card: 0, cardCount: 0, remaining: 0, instItems: [], cardItems: []};
+  var r = {inst: 0, instCount: 0, card: 0, cardCount: 0, remaining: 0, pay: 0, instItems: [], cardItems: []};
   (state.debts || []).forEach(function(d){
     if(d.type === "lent") return;
-    r.remaining += debtRemaining(d);
+    var rem = debtRemaining(d);
+    r.remaining += rem;
     if(d.type === "card"){
       var isum = debtInterestSum(d);
       if(isum > 0){
-        var c = Math.max(0, Math.min(debtRemaining(d), isum - debtPaidSum(d)));
+        var c = Math.max(0, Math.min(rem, isum - debtPaidSum(d)));
         r.card += c; r.cardCount++;
         if(c > 0){
           var mo = cardRateMo(d);
           r.cardItems.push({name: d.name, amount: c, rateMo: mo > 0 ? mo : null, card: true});
         }
       }
+      r.pay += rem;   /* فايدة الكارت جوه الرصيد أصلاً */
       return;
     }
-    if(!d.hasInt) return;
+    if(!d.hasInt){ r.pay += rem; return; }
     var ii = debtIntInfo(d, debtEndInfo(d));
     if(ii && ii.remTotalInt > 0){
       r.inst += ii.remTotalInt; r.instCount++;
-      r.instItems.push({name: d.name, amount: ii.remTotalInt, rateMo: (ii.remRate && ii.remRate.monthly > 0) ? ii.remRate.monthly : null, card: false});
+      r.instItems.push({name: d.name, amount: ii.remTotalInt, rateMo: (ii.remRate && ii.remRate.monthly > 0) ? ii.remRate.monthly : null,
+                        card: false, outside: !ii.inside, fromPlan: !!ii.fromPlan});
     }
+    r.pay += (ii ? ii.totalToPay : rem);
   });
   r.total = r.inst + r.card;
-  /* الكروت فايدتها جوه المتبقي أصلاً، فبنضيف فايدة الأقساط بس للأساس */
-  r.base = r.remaining + r.inst;
+  /* الأساس = اللي هتدفعه فعلاً: المتبقي + الفايدة اللي مش جوه المتبقي (بتتحسب مرة واحدة بس) */
+  r.base = r.pay;
   r.pct = r.base > 0 ? r.total / r.base * 100 : 0;
   r.any = r.total > 0;
   return r;
@@ -3888,7 +3913,8 @@ function intItemLine(it){
   var rate = it.rateMo != null
     ? numIso(it.rateMo.toFixed(2) + '%') + tw(it.card ? " شهري" : " شهري تقريبي", it.card ? " monthly" : " monthly (approx.)")
     : tw("النسبة مش متحددة", "rate not set");
-  return '<div class="debt-line int-item"><span class="nm"><bdi>' + esc(it.name) + '</bdi><span class="rt">' + rate + '</span></span>'
+  return '<div class="debt-line int-item"><span class="nm"><bdi>' + esc(it.name) + '</bdi><span class="rt">' + rate
+    + (it.outside ? tw(" · المتبقي أصل بس", " · remaining is principal only") : '') + '</span></span>'
     + '<span class="amt" dir="ltr">' + fmt(it.amount) + '</span></div>';
 }
 function renderMonthCounter(month, oweTotal, intTotal){
@@ -3910,7 +3936,7 @@ function renderMonthCounter(month, oweTotal, intTotal){
     +   '<div class="sub">' + tw("للعرض بس، ومابتتخصمش من فلوسك مرتين.", "Shown only, not taken from your money twice.") + '</div>'
     +   (q.cardCount ? '<div class="sub">' + tw("الكروت: الدفعات بتسدد الفايدة الأول، والفايدة بتزيد لما تدوس «زودت فايدة».", "Cards: payments clear interest first, and interest goes up when you tap add interest.") + '</div>' : '')
     +   '<div class="debt-line int-total"><span class="nm">' + tw("إجمالي كل اللي عليك بالفايدة", "Everything you owe, interest included") + '</span><span class="amt" dir="ltr">' + fmt(q.base) + '</span></div>'
-    +   '<div class="sub">' + tw("المتبقي + فايدة الأقساط الباقية (فايدة الكروت جوه المتبقي أصلاً).", "Remaining + interest on the installments left (card interest is already inside the remaining).") + '</div>'
+    +   '<div class="sub">' + tw("المتبقي + الفايدة اللي مش جوه المتبقي. فايدة الكروت جوه الرصيد أصلاً، وفايدة القسط بتتحسب مرة واحدة.", "Remaining + interest that is not already inside the remaining. Card interest is already inside the balance, and installment interest is counted once.") + '</div>'
     + '</div>' : '')
     + '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35)">'
     +   '<div>' + tw("أقساط ", "Installments in ") + monthLabel(month) + '</div>'
@@ -4086,9 +4112,23 @@ function renderDebts(){
                 + '<div>' + tw("إجمالي الفايدة على القسط كله: ", "Total interest over the whole plan: ") + fmt(ii.planTotalInt) + '</div>'
                 + (ii.planPct != null ? '<div>' + intPctLine(ii.planPct, ii.planRate) + '</div>' : '');
             }
-            c += '<div>' + tw("حسب المتبقي (الأصل) " + fmt(ii.rem) + " على " + ii.left + " قسط باقي: الأصل في القسط ", "Based on remaining principal " + fmt(ii.rem) + " over " + ii.left + " installments left: principal per installment ") + fmt(ii.remPart) + tw("، الفايدة في القسط ", ", interest per installment ") + fmt(ii.remInt) + '</div>'
-              + '<div>' + tw("الفايدة في الأقساط الباقية: ", "Interest in the installments left: ") + fmt(ii.remTotalInt) + '</div>'
-              + (ii.remPct != null ? '<div>' + intPctLine(ii.remPct, ii.remRate) + '</div>' : '') + '</div>';
+            if(ii.fromPlan){
+              c += '<div>' + tw("الفايدة في الأقساط الباقية (" + ii.left + " قسط): ", "Interest in the installments left (" + ii.left + "): ") + fmt(ii.remTotalInt) + '</div>'
+                + '<div>' + tw("الأصل اللي لسه عليك: ", "Principal you still owe: ") + fmt(ii.principalLeft) + '</div>';
+            } else {
+              c += '<div>' + tw("حسب المتبقي (الأصل) " + fmt(ii.rem) + " على " + ii.left + " قسط باقي: الأصل في القسط ", "Based on remaining principal " + fmt(ii.rem) + " over " + ii.left + " installments left: principal per installment ") + fmt(ii.remPart) + tw("، الفايدة في القسط ", ", interest per installment ") + fmt(ii.remInt) + '</div>'
+                + '<div>' + tw("الفايدة في الأقساط الباقية: ", "Interest in the installments left: ") + fmt(ii.remTotalInt) + '</div>'
+                + (ii.remPct != null ? '<div>' + intPctLine(ii.remPct, ii.remRate) + '</div>' : '');
+            }
+            if(!ii.inside){
+              /* المتبقي أقل من القسط × الأقساط الباقية: أصل بس، والفايدة برا المتبقي فبتتحسب معاه مرة واحدة */
+              c += '<div style="color:#b45309">' + tw("المتبقي المسجل " + fmt(ii.rem) + " أقل من " + ii.left + " قسط × " + fmt(d.monthly) + " = " + fmt(ii.payTotal) + "، يعني المتبقي أصل بس والفايدة مش جواه: اللي هتدفعه على القسط ده " + fmt(ii.totalToPay) + " (" + fmt(ii.rem) + " أصل + " + fmt(ii.remTotalInt) + " فايدة).", "Recorded remaining " + fmt(ii.rem) + " is less than " + ii.left + " x " + fmt(d.monthly) + " = " + fmt(ii.payTotal) + ", so the remaining is principal only and the interest is not inside it: what you will pay on this installment is " + fmt(ii.totalToPay) + " (" + fmt(ii.rem) + " principal + " + fmt(ii.remTotalInt) + " interest).") + '</div>';
+            } else if(ii.fromPlan){
+              c += '<div>' + tw("المتبقي " + fmt(ii.rem) + " = الأصل " + fmt(ii.principalLeft) + " + الفايدة " + fmt(ii.remTotalInt) + "، يعني الفايدة جوه المتبقي مش مضافة عليه.", "Remaining " + fmt(ii.rem) + " = principal " + fmt(ii.principalLeft) + " + interest " + fmt(ii.remTotalInt) + ", so the interest is inside the remaining, not added on top.") + '</div>';
+            } else if(!(ii.remTotalInt > 0)){
+              c += '<div style="color:#b45309">' + tw("المتبقي بيساوي القسط × الأقساط الباقية، فمش باين فيه فايدة. اكتب «أصل القسط الأصلي» (تحت) عشان الفايدة تتحسب من خطة القسط.", "The remaining equals the installment x installments left, so no interest shows in it. Enter the original principal (below) so the interest is worked out from the plan.") + '</div>';
+            }
+            c += '</div>';
           }
           if(ei.start) c += '<div class="small">' + tw("بدأ في: ", "Started: ") + '<b>' + monthLabel(ei.start) + '</b>'
             + (ei.sched && ei.sched !== ei.end ? ' · ' + tw("حسب البداية والمدة كان المفروض يخلص: ", "by start date and duration it should end: ") + monthLabel(ei.sched) : '') + '</div>';
@@ -4616,7 +4656,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.8", "Version 2027-01-01 · v95.8") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.9", "Version 2027-01-01 · v95.9") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -6253,6 +6293,56 @@ if(location.search.indexOf("selftest") >= 0){
       window.alert = oa;
     });
 
+    t("installment interest comes from the plan, not from dividing the remaining", function(){
+      reset();
+      /* زي Fawry cash loan 1: أصل 10,000 على 6 شهور، قسط 1,991.65، اتدفع 4، المتبقي 3,983.30 = 2 قسط */
+      state.debts = [{id: 11, type: "inst", name: "F", total: 398330, monthly: 199165, months: 6, principal: 1000000, start: "2026-01-01", paidBefore: 4, hasInt: true, norm: true, interest: [], repayments: []}];
+      state.transactions = [];
+      var e = debtEndInfo(state.debts[0]);
+      eq(e.left, 2); eq(debtRemaining(state.debts[0]), 398330);
+      var ii = debtIntInfo(state.debts[0], e);
+      eq(ii.fromPlan, true); eq(ii.inside, true);
+      eq(ii.remInt, 32498); eq(ii.remTotalInt, 64996);
+      eq(ii.principalLeft, 333334); eq(ii.totalToPay, 398330);
+      var q = debtInterestSummary();
+      eq(q.inst, 64996); eq(q.total, 64996); eq(q.base, 398330);
+      view = "debts"; render();
+      var html = document.body.innerHTML;
+      eq(html.indexOf("649.96") >= 0, true);
+      eq(html.indexOf("3,333.34") >= 0, true);
+      eq(html.indexOf("الفايدة جوه المتبقي") >= 0, true);
+      /* نفس البند من غير أصل معروف: زي الأول، والفايدة صفر لأن المتبقي = القسط × الأقساط */
+      state.debts[0].principal = 0;
+      var ii0 = debtIntInfo(state.debts[0], debtEndInfo(state.debts[0]));
+      eq(ii0.fromPlan, false); eq(ii0.remTotalInt, 0); eq(ii0.totalToPay, 398330);
+      render();
+      eq(document.body.innerHTML.indexOf("اكتب «أصل القسط الأصلي»") >= 0, true);
+    });
+    t("remaining smaller than installments x installment: principal only, counted once", function(){
+      reset();
+      /* زي Seven 2: المتبقي 17,940 و19 قسط × 1,524.98 = 28,974.62 */
+      state.debts = [{id: 12, type: "inst", name: "S", total: 1794000, monthly: 152498, months: 21, start: "2026-01-01", paidBefore: 2, hasInt: true, norm: true, interest: [], repayments: []}];
+      state.transactions = [];
+      var e = debtEndInfo(state.debts[0]);
+      eq(e.left, 19);
+      var ii = debtIntInfo(state.debts[0], e);
+      eq(ii.fromPlan, false); eq(ii.inside, false);
+      eq(ii.remTotalInt, 152498 * 19 - 1794000);
+      eq(ii.principalLeft, 1794000);
+      eq(ii.totalToPay, 152498 * 19);
+      var q = debtInterestSummary();
+      eq(q.inst, 152498 * 19 - 1794000); eq(q.base, q.remaining + q.inst);
+      view = "debts"; render();
+      eq(document.body.innerHTML.indexOf("أقل من") >= 0, true);
+      eq(document.body.innerHTML.indexOf("الفايدة مش جواه") >= 0, true);
+      /* ولو أصل القسط معروف: الفايدة من الخطة برضه، والمتبقي أصل بس */
+      state.debts[0].principal = 2100000;
+      var ii2 = debtIntInfo(state.debts[0], debtEndInfo(state.debts[0]));
+      eq(ii2.fromPlan, true); eq(ii2.inside, false);
+      eq(ii2.remTotalInt, 52498 * 19); eq(ii2.principalLeft, 1794000);
+      /* الأصل المسجل أقل من أصل الخطة، فالإجمالي = الأصل المسجل + فايدة الخطة (من غير أي رقم مخترع) */
+      eq(ii2.totalToPay, 1794000 + 52498 * 19);
+    });
     t("interest percentage and approximate annual rate", function(){
       /* 12 أقساط × 1000 على أصل 10000: فايدة 2000 = 20% */
       var r = annuityRate(1000000, 100000, 12);
