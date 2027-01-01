@@ -86,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.5</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.6</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -1797,9 +1797,7 @@ function updateFeeVisibility(){
   if(!show && feeEl) feeEl.value = "";
 }
 function updateTrFeeVisibility(){
-  var fromEl = document.getElementById("f_tr_from");
-  var fw = document.getElementById("tr_fee_wrap");
-  if(fw) fw.style.display = feeAllowed(fromEl && fromEl.value) ? "" : "none";
+  updateFeeFor("f_tr_from", "tr_fee_wrap", "f_tr_fee");
 }
 function onTypeChange(){
   fillCats();
@@ -3376,13 +3374,32 @@ function saveDebt(){
                     planOn: ty === "card" && (minPct > 0 || stmtDay > 0 || dueDay > 0)});
   persist(); render();
 }
-/* خانة الرسوم في دفع الالتزام: زي فورم المعاملة، بتظهر لما الحساب بنك (مش كاش) */
-function updatePayFeeVisibility(id){
-  var sel = document.getElementById("payacct_" + id), fw = document.getElementById("payfee_wrap_" + id),
-      fe = document.getElementById("payfee_" + id);
+/* خانة الرسوم في أي مكان بيتسجل فيه دفع من حساب: بتظهر لما الحساب بنك (مش كاش)،
+   وبتتمسح لو رجع كاش عشان ماتتجاهلش في صمت. نفس القاعدة في كل الأقسام. */
+function updateFeeFor(selId, wrapId, inputId){
+  var sel = document.getElementById(selId), fw = document.getElementById(wrapId),
+      fe = document.getElementById(inputId);
   var show = !!(sel && feeAllowed(sel.value));
   if(fw) fw.style.display = show ? "" : "none";
-  if(!show && fe) fe.value = "";      /* مخفية = مفيش رسوم، عشان ماتتجاهلش في صمت */
+  if(!show && fe) fe.value = "";
+}
+function updatePayFeeVisibility(id){
+  updateFeeFor("payacct_" + id, "payfee_wrap_" + id, "payfee_" + id);
+}
+function updateGameyaFeeVisibility(id){
+  updateFeeFor("gam_payacct_" + id, "gam_payfee_wrap_" + id, "gam_payfee_" + id);
+}
+function updateTransferFeeVisibility(){
+  updateFeeFor("f_transfer_src", "f_transfer_fee_wrap", "f_transfer_fee");
+}
+/* بيقرا خانة الرسوم لو ظاهرة (الحساب بنك)، وبيرجع صفر لو الحساب كاش أو الخانة فاضية */
+function readFeeFor(selId, inputId){
+  var sel = document.getElementById(selId);
+  if(!sel || !feeAllowed(sel.value)) return 0;
+  var el = document.getElementById(inputId);
+  var txt = el ? normDigits(String(el.value || "")) : "";
+  if(!txt) return 0;
+  return parseAmount(txt);
 }
 function payDebt(id){
   var d = debtById(id);
@@ -3687,10 +3704,14 @@ function gameyaPayManual(id){
   if(gameyaPostedFor(g, m)){ __alertT(tw("قسط الشهر ده متسجل خلاص", "This month's installment is already recorded")); return; }
   var acctEl = document.getElementById("gam_payacct_" + g.id);
   var acct = acctEl ? acctEl.value : "";
+  var fee = 0;
+  try{ fee = readFeeFor("gam_payacct_" + g.id, "gam_payfee_" + g.id); }
+  catch(e){ __alertT(tw("الرسوم: ", "Fee: ") + e.message); throw e; }
   var t = addTransaction("expense", g.amount, "التزامات", m + "-01", g.name, "fixed");
   t.gameyaId = g.id;
   t.gameyaPaid = true;                            /* اتسجل بدوسة «دفع القسط»، مش تلقائي */
   if(acct && acct !== "نقدي") t.bank = acct;      /* نفس قاعدة الديون: كاش = من غير حساب، بنك = الحساب ده */
+  if(fee > 0){ t.fee = fee; getOrCreateCategory("رسوم", "expense"); }   /* الرسوم برّه القسط: مصروف في «رسوم» */
   persist();
   render();
 }
@@ -3853,8 +3874,12 @@ function renderGameyaCards(){
             return '<option value="' + m + '"' + ((isTurn || paid) ? ' disabled' : '') + (m === firstUnpaid ? ' selected' : '') + '>' + lab + '</option>';
           }).join('')
         + '</select>'
-        + '<select id="gam_payacct_' + g.id + '" style="width:auto">' + acctOptions("نقدي") + '</select>'
-        + '<button type="button" onclick="gameyaPayManual(' + g.id + ')">' + tw("دفع القسط ", "Pay installment ") + fmt(g.amount) + '</button></div>';
+        + '<select id="gam_payacct_' + g.id + '" style="width:auto" onchange="updateGameyaFeeVisibility(' + g.id + ')">' + acctOptions("نقدي") + '</select>'
+        + '<button type="button" onclick="gameyaPayManual(' + g.id + ')">' + tw("دفع القسط ", "Pay installment ") + fmt(g.amount) + '</button>'
+        + '<div id="gam_payfee_wrap_' + g.id + '" style="display:none;width:100%;margin-top:4px">'
+        +   '<label for="gam_payfee_' + g.id + '" class="small">' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label>'
+        +   '<input id="gam_payfee_' + g.id + '" dir="ltr" inputmode="decimal" placeholder="0.00">'
+        + '</div></div>';
     }
     c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px">'
       + '<input id="gam_months_' + g.id + '" dir="ltr" inputmode="numeric" style="flex:1;min-width:90px" value="' + (g.months > 0 ? g.months : '') + '" placeholder="' + tw("عدد الشهور = عدد الأفراد", "months = members") + '">'
@@ -4439,6 +4464,9 @@ function transferToCardT(){
   var dest = destEl && destEl.value ? destEl.value : savingsAcctKeys()[0];
   if(!isSavingsAcct(dest)){ __alertT(tw("اختار حساب ادخار", "Pick a savings account")); return; }
   if(b && b === dest){ __alertT(tw("المصدر والوجهة نفس الحساب", "Source and destination are the same account")); return; }
+  var fee = 0;
+  try{ fee = readFeeFor("f_transfer_src", "f_transfer_fee"); }
+  catch(e){ __alertT(tw("الرسوم: ", "Fee: ") + e.message); throw e; }
   var t;
   if(kind === "fees"){
     /* فلوس بتتحط في الحساب عشان يدفع رسومه: بتنزل من الإيد مرة واحدة، ومش ادخار */
@@ -4452,6 +4480,7 @@ function transferToCardT(){
     if(b) t.bank = b;
     t.toBank = dest;
   }
+  if(fee > 0){ t.fee = fee; getOrCreateCategory("رسوم", "expense"); }   /* رسوم التحويل: مصروف في «رسوم»، برّه المبلغ */
   persist(); render();
 }
 
@@ -4540,7 +4569,9 @@ function renderSavings(){
     + '<label>' + tw("المبلغ (بالجنيه):", "Amount (EGP):") + '</label>'
     + '<input id="f_transfer_amt" dir="ltr" inputmode="decimal" placeholder="0.00">'
     + '<label>' + tw("من:", "From:") + '</label>'
-    + '<select id="f_transfer_src">' + nonSavingsAcctOptions() + '</select>'
+    + '<select id="f_transfer_src" onchange="updateTransferFeeVisibility()">' + nonSavingsAcctOptions() + '</select>'
+    + '<div id="f_transfer_fee_wrap" style="display:none"><label for="f_transfer_fee" class="small">' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label>'
+    + '<input id="f_transfer_fee" dir="ltr" inputmode="decimal" placeholder="0.00"></div>'
     + '<label>' + tw("لحساب الادخار:", "Into savings account:") + '</label>'
     + '<select id="f_transfer_dest">' + savingsAcctOptions(accts[0]) + '</select>'
     + '<label>' + tw("المبلغ ده لإيه؟", "What is this money for?") + '</label>'
@@ -4680,7 +4711,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.5", "Version 2027-01-01 · v97.5") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.6", "Version 2027-01-01 · v97.6") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -8012,6 +8043,65 @@ if(location.search.indexOf("selftest") >= 0){
       eq(top3.indexOf("فاضل 0.00") >= 0, true);
       eq(top3.indexOf("مدفوع 6,000.00") >= 0, true);
       reset();
+    });
+    t("gameya: paying the installment by bank takes the transfer fee into «رسوم»", function(){
+      reset();
+      state.lang = "ar";
+      state.payday = 28; state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 5000000, "نقدي": 300000};
+      state.openingSince = currentMonth();
+      var m = currentMonth();
+      state.gameyat = [{id: 4, name: "Test circle", amount: 400000, startMonth: m, months: 6, turns: [3, 6], payout: 800000, note: ""}];
+      state.transactions = [];
+      state.nextId = 700;
+      view = "debts"; render();
+      eq(document.getElementById("gam_payfee_wrap_4").style.display, "none");   /* كاش: مفيش خانة رسوم */
+      document.getElementById("gam_payacct_4").value = "بنك A"; updateGameyaFeeVisibility(4);
+      eq(document.getElementById("gam_payfee_wrap_4").style.display, "");       /* بنك: الخانة بتظهر */
+      document.getElementById("gam_payfee_4").value = "0.50";
+      document.getElementById("gam_paym_4").value = m;
+      gameyaPayManual(4);
+      var t1 = state.transactions[state.transactions.length - 1];
+      eq(t1.amount, 400000);                       /* القسط زي ما هو */
+      eq(t1.fee, 50);
+      eq(t1.bank, "بنك A");
+      eq(t1.gameyaPaid, true);
+      eq(gameyaPaidTotal(gameyaById(4), m), 400000);   /* الرسوم مش جزء من القسط */
+      eq(bankBalances()["بنك A"], 5000000 - 400000 - 50);
+      var feeRow = monthReport(m).categories.filter(function(c){ return c.name === "رسوم"; })[0];
+      eq(feeRow.spent, 50);
+      /* رجوع لكاش: الخانة تختفي والقيمة تتمسح */
+      view = "debts"; render();
+      document.getElementById("gam_payfee_4").value = "0.50";
+      document.getElementById("gam_payacct_4").value = "نقدي"; updateGameyaFeeVisibility(4);
+      eq(document.getElementById("gam_payfee_wrap_4").style.display, "none");
+      eq(document.getElementById("gam_payfee_4").value, "");
+    });
+    t("savings move: the transfer fee is a separate «رسوم» expense, not savings", function(){
+      reset();
+      state.lang = "ar";
+      state.payday = 28; state.savingsTarget = 0;
+      state.openingBalances = {"بنك A": 5000000, "نقدي": 300000};
+      state.openingSince = currentMonth();
+      state.savingsAccts = ["حساب توفير"];
+      state.transactions = [];
+      state.nextId = 800;
+      view = "savings"; render();
+      var wrap = document.getElementById("f_transfer_fee_wrap");
+      eq(!!wrap, true);
+      eq(wrap.style.display, "none");              /* المصدر الافتراضي كاش: مخفية */
+      document.getElementById("f_transfer_amt").value = "1000";
+      document.getElementById("f_transfer_src").value = "بنك A"; updateTransferFeeVisibility();
+      eq(wrap.style.display, "");
+      document.getElementById("f_transfer_fee").value = "0.50";
+      transferToCardT();
+      var t1 = state.transactions[state.transactions.length - 1];
+      eq(t1.amount, 100000);
+      eq(t1.fee, 50);
+      eq(t1.category, "ادخار");
+      eq(bankBalances()["بنك A"], 5000000 - 100000 - 50);
+      eq(monthReport(currentMonth()).categories.filter(function(c){ return c.name === "رسوم"; })[0].spent, 50);
+      eq(savingsMonth(currentMonth()), 100000);    /* الرسوم مش ادخار */
     });
     t("gameya: a month where he never presses paid stays out of everything", function(){
       reset();
