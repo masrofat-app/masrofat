@@ -76,7 +76,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.4</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.5</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3399,6 +3399,166 @@ function delDebt(id){
   state.debts = (state.debts || []).filter(function(x){ return x.id !== id; });
   persist(); render();
 }
+/* ==================== تعديل التزام موجود ====================
+   التعديل بيفتح نفس خانات الإضافة متعبّية بالأرقام الحالية، وبيحفظ على نفس السجل (نفس id)،
+   فالدفعات اللي اتسجلت بتفضل مربوطة بيه زي ما هي. «المبلغ المتبقي دلوقتي» بيتظبط بيه المتبقي بس
+   من غير ما يلمس أي دفعة، ولو بقى مش مساوي للقسط × الأقساط الباقية، تنبيه عدم التطابق هو اللي بيظهر. */
+var debtEditId = null;
+function toggleDebtEdit(id){
+  debtEditId = (debtEditId != null && String(debtEditId) === String(id)) ? null : id;
+  render();
+}
+function cancelDebtEdit(){ debtEditId = null; render(); }
+function onDebtEditTypeChange(id){
+  var el = document.getElementById("ed_type_" + id);
+  if(!el) return;
+  var show = function(i, on){ var m = document.getElementById(i); if(m) m.style.display = on ? "" : "none"; };
+  show("ed_inst_wrap_" + id, el.value === "inst" || el.value === "borrowed");
+  show("ed_card_wrap_" + id, el.value === "card");
+}
+function debtEditForm(d){
+  var id = d.id, ty = d.type, rem = debtRemaining(d);
+  var f = '<div class="small" style="background:#fff;border-radius:8px;padding:8px;margin-top:8px">'
+    + '<div style="font-weight:700;margin-bottom:6px">' + tw("تعديل الالتزام", "Edit this item") + '</div>'
+    + '<label for="ed_name_' + id + '">' + tw("الاسم:", "Name:") + '</label>'
+    + '<input id="ed_name_' + id + '" value="' + esc(d.name) + '">'
+    + '<label for="ed_type_' + id + '">' + tw("النوع:", "Type:") + '</label>'
+    + '<select id="ed_type_' + id + '" onchange="onDebtEditTypeChange(' + id + ')">'
+    + '<option value="inst"' + (ty === "inst" ? ' selected' : '') + '>' + tw("قسط ثابت (عليا)", "Fixed installment (I owe)") + '</option>'
+    + '<option value="card"' + (ty === "card" ? ' selected' : '') + '>' + tw("كارت كريدت (عليا)", "Credit card (I owe)") + '</option>'
+    + '<option value="borrowed"' + (ty === "borrowed" ? ' selected' : '') + '>' + tw("سلفة عليا (واخدها من حد)", "Loan I borrowed (I owe someone)") + '</option>'
+    + '<option value="lent"' + (ty === "lent" ? ' selected' : '') + '>' + tw("سلفة (ليا عند حد)", "Loan (someone owes me)") + '</option>'
+    + '</select>'
+    + '<label for="ed_total_' + id + '">' + tw("المبلغ المتبقي دلوقتي:", "Amount remaining now:") + '</label>'
+    + '<input id="ed_total_' + id + '" dir="ltr" inputmode="decimal" value="' + money2(rem) + '">'
+    + '<div id="ed_inst_wrap_' + id + '"' + (ty === "inst" || ty === "borrowed" ? '' : ' style="display:none"') + '>'
+    + '<label for="ed_monthly_' + id + '">' + tw("القسط الشهري:", "Monthly installment:") + '</label>'
+    + '<input id="ed_monthly_' + id + '" dir="ltr" inputmode="decimal" value="' + (d.monthly > 0 ? money2(d.monthly) : '') + '">'
+    + '<label for="ed_months_' + id + '">' + tw("مدة القسط بالشهور:", "Duration in months:") + '</label>'
+    + '<input id="ed_months_' + id + '" dir="ltr" inputmode="numeric" value="' + (d.months > 0 ? d.months : '') + '">'
+    + '<label for="ed_start_' + id + '">' + tw("تاريخ بداية القسط:", "Installment start date:") + '</label>'
+    + '<input id="ed_start_' + id + '" type="date" dir="ltr" value="' + (d.start ? esc(d.start) : '') + '">'
+    + '<label for="ed_paidbefore_' + id + '">' + tw("عدد الأقساط اللي اتدفعت قبل كده:", "Installments already paid before:") + '</label>'
+    + '<input id="ed_paidbefore_' + id + '" dir="ltr" inputmode="numeric" value="' + (d.paidBefore > 0 ? d.paidBefore : 0) + '">'
+    + '<label style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="ed_hasint_' + id + '" style="width:auto"' + (d.hasInt ? ' checked' : '') + '> ' + tw("القسط فيه فايدة", "Installment includes interest") + '</label>'
+    + '<label for="ed_principal_' + id + '">' + tw("أصل القسط الأصلي قبل الفايدة:", "Original principal before interest:") + '</label>'
+    + '<input id="ed_principal_' + id + '" dir="ltr" inputmode="decimal" value="' + (d.principal > 0 ? money2(d.principal) : '') + '">'
+    + '</div>'
+    + '<div id="ed_card_wrap_' + id + '"' + (ty === "card" ? '' : ' style="display:none"') + '>'
+    + '<label for="ed_min_' + id + '">' + tw("الحد الأدنى بمبلغ ثابت:", "Fixed minimum amount:") + '</label>'
+    + '<input id="ed_min_' + id + '" dir="ltr" inputmode="decimal" value="' + (d.minPay > 0 ? money2(d.minPay) : '') + '">'
+    + '<label for="ed_rate_' + id + '">' + tw("الفايدة الشهرية %:", "Monthly interest %:") + '</label>'
+    + '<input id="ed_rate_' + id + '" dir="ltr" inputmode="decimal" value="' + (cardRateMo(d) > 0 ? cardRateMo(d).toFixed(2) : '') + '">'
+    + '<label for="ed_minpct_' + id + '">' + tw("الحد الأدنى نسبة من الرصيد %:", "Minimum as a share of the balance %:") + '</label>'
+    + '<input id="ed_minpct_' + id + '" dir="ltr" inputmode="decimal" value="' + (d.minPct > 0 ? d.minPct : '') + '">'
+    + '<label for="ed_minfloor_' + id + '">' + tw("أرضية الحد الأدنى:", "Minimum floor:") + '</label>'
+    + '<input id="ed_minfloor_' + id + '" dir="ltr" inputmode="decimal" value="' + (d.minFloor > 0 ? money2(d.minFloor) : '') + '">'
+    + '<label for="ed_stmt_' + id + '">' + tw("يوم كشف الحساب (1-31):", "Statement day (1-31):") + '</label>'
+    + '<input id="ed_stmt_' + id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.stmtDay) ? d.stmtDay : '') + '">'
+    + '<label for="ed_due_' + id + '">' + tw("يوم السداد (1-31):", "Due day (1-31):") + '</label>'
+    + '<input id="ed_due_' + id + '" dir="ltr" inputmode="numeric" value="' + (cardDayOk(d.dueDay) ? d.dueDay : '') + '">'
+    + '</div>'
+    + '<p style="margin:6px 0 0"><button type="button" onclick="saveDebtEdit(' + id + ')">' + tw("حفظ التعديل", "Save edit") + '</button> '
+    + '<button type="button" class="link" onclick="cancelDebtEdit()">' + tw("إلغاء", "Cancel") + '</button></p>'
+    + '<p class="small" style="margin:6px 0 0">' + tw("بيتحفظ على نفس الالتزام، والدفعات اللي اتسجلت بتفضل زي ما هي.", "Saves on the same item; recorded payments stay as they are.") + '</p>'
+    + '</div>';
+  return f;
+}
+function saveDebtEdit(id){
+  var d = debtById(id); if(!d) return;
+  var g = function(k){ var el = document.getElementById("ed_" + k + "_" + id); return el ? el.value.trim() : ""; };
+  var name = g("name");
+  if(!name){ __alertT(tw("اكتب الاسم", "Enter a name")); return; }
+  var ty = g("type") || d.type;
+  if(["card", "inst", "lent", "borrowed"].indexOf(ty) < 0) ty = d.type;
+  if(ty !== d.type && !__confirmT(tw("هتغير النوع من «" + debtTypeLabel(d.type) + "» لـ «" + debtTypeLabel(ty) + "». الدفعات اللي اتسجلت هتفضل على الالتزام زي ما هي. أكمل؟",
+      "You are changing the type from \"" + debtTypeLabel(d.type) + "\" to \"" + debtTypeLabel(ty) + "\". Payments already recorded stay on this item. Continue?"))) return;
+  var totalStr = g("total"), totalVal = null;
+  var monthly = d.monthly || 0, months = d.months || 0, paidBefore = d.paidBefore || 0, start = d.start || "";
+  var hasInt = !!d.hasInt, principalV = d.principal || 0;
+  var minPay = d.minPay || 0, rateMo = d.rateMo || 0, minPct = d.minPct || 0, minFloor = d.minFloor || 0, stmtDay = d.stmtDay || 0, dueDay = d.dueDay || 0;
+  try{
+    if(totalStr) totalVal = parseAmount(totalStr);
+    if(ty === "inst" || ty === "borrowed"){
+      var mv = g("monthly");
+      monthly = mv ? parseAmount(mv) : 0;
+      var mo = normDigits(g("months"));
+      months = 0;
+      if(mo){
+        months = parseInt(mo, 10);
+        if(!(months >= 1 && months <= 600)){ __alertT(tw("عدد الشهور لازم يكون من 1 لـ 600", "Number of months must be between 1 and 600")); return; }
+      }
+      var sd = g("start");
+      if(sd && !validDate(sd)){ __alertT(tw("تاريخ البداية مش صحيح", "Start date is not valid")); return; }
+      start = sd;
+      var pbv = normDigits(g("paidbefore"));
+      if(pbv){
+        paidBefore = parseInt(pbv, 10);
+        if(!(paidBefore >= 0 && paidBefore <= 600) || (months > 0 && paidBefore > months)){ __alertT(tw("عدد الأقساط اللي اتدفعت لازم يكون من 0 لحد مدة القسط", "Installments already paid must be between 0 and the duration")); return; }
+      } else if(start && months > 0){
+        paidBefore = Math.max(0, Math.min(months, monthsBetween(start.slice(0,7), currentMonth()) + (d.curPaid === currentMonth() ? 1 : 0)));
+      } else {
+        paidBefore = 0;
+      }
+      var hiEl = document.getElementById("ed_hasint_" + id);
+      hasInt = !!(hiEl && hiEl.checked);
+      var prv = g("principal");
+      principalV = prv ? parseAmount(prv) : 0;
+    } else if(ty === "card"){
+      var mnv = g("min"); minPay = mnv ? parseAmount(mnv) : 0;
+      var rv = normDigits(g("rate"));
+      if(rv){
+        rateMo = parseFloat(rv);
+        if(!(rateMo > 0 && rateMo <= 20)){ __alertT(tw("الفايدة الشهرية لازم تكون من 0 لـ 20", "The monthly rate must be between 0 and 20")); return; }
+      } else rateMo = 0;
+      var mpv = normDigits(g("minpct"));
+      if(mpv){
+        minPct = parseFloat(mpv);
+        if(!(minPct > 0 && minPct <= 100)){ __alertT(tw("نسبة الحد الأدنى لازم تكون من 0 لـ 100", "The minimum percentage must be between 0 and 100")); return; }
+      } else minPct = 0;
+      var mfv = g("minfloor"); minFloor = mfv ? parseAmount(mfv) : 0;
+      var stv = normDigits(g("stmt"));
+      if(stv){
+        stmtDay = parseInt(stv, 10);
+        if(!(stmtDay >= 1 && stmtDay <= 31)){ __alertT(tw("يوم كشف الحساب لازم يكون من 1 لـ 31", "The statement day must be 1 to 31")); return; }
+      } else stmtDay = 0;
+      var udv = normDigits(g("due"));
+      if(udv){
+        dueDay = parseInt(udv, 10);
+        if(!(dueDay >= 1 && dueDay <= 31)){ __alertT(tw("يوم السداد لازم يكون من 1 لـ 31", "The due day must be 1 to 31")); return; }
+      } else dueDay = 0;
+    }
+  }catch(e){ __alertT(e.message); return; }
+  d.name = name;
+  d.type = ty;
+  if(totalVal != null) setDebtRemaining(d, totalVal);   /* بيلمس المتبقي بس، والدفعات سايبها في مكانها */
+  if(ty === "inst" || ty === "borrowed"){
+    d.monthly = monthly; d.months = months; d.paidBefore = paidBefore; d.start = start;
+    d.hasInt = hasInt; d.principal = principalV;
+  } else if(ty === "card"){
+    d.minPay = minPay;
+    if(rateMo > 0){ d.rateMo = rateMo; d.rate = Math.round(rateMo * 12 * 100) / 100; }
+    else { d.rateMo = 0; d.rate = 0; }
+    d.minPct = minPct; d.minFloor = minFloor; d.stmtDay = stmtDay; d.dueDay = dueDay;
+    d.planOn = d.planOn || (minPct > 0 || stmtDay > 0 || dueDay > 0);
+  }
+  debtEditId = null;
+  persist(); render();
+}
+/* ترتيب الالتزامات: بيبدل مكان الالتزام مع اللي قبله أو بعده في نفس القايمة (اللي عليك / اللي ليك)،
+   والترتيب بيتخزن مع البيانات زي ما هو، ومبيلمسش أي رصيد ولا دفعة. */
+function moveDebt(id, dir){
+  var list = state.debts || [], d = debtById(id);
+  if(!d) return;
+  var kind = d.type === "lent" ? "lent" : "owe";
+  var idxs = [];
+  list.forEach(function(x, i){ if((x.type === "lent" ? "lent" : "owe") === kind) idxs.push(i); });
+  var pos = idxs.indexOf(list.indexOf(d)), to = pos + dir;
+  if(pos < 0 || to < 0 || to >= idxs.length) return;
+  var a = idxs[pos], b = idxs[to], tmp = list[a];
+  list[a] = list[b]; list[b] = tmp;
+  persist(); render();
+}
 function onDebtTypeChange(){
   var el = document.getElementById("f_debt_type");
   if(!el) return;
@@ -3828,7 +3988,7 @@ function renderDebts(){
   rep.categories.forEach(function(c){ if(c.name === "التزامات") spentObl = c.spent; });
   h += '<p class="small">' + tw("الخصم من الميزانية بيحصل مرة واحدة بس: وقت ما تدوس «دفعت» هنا. الدفعة بتتسجل مصروف بفئة التزامات (هو اللي بيتخصم من الميزانية) وبينقص بيها المتبقي، من غير ما تتخصم تاني. «زودت فايدة» بتزود المتبقي بس ومبتلمسش الميزانية. متسجلش نفس القسط مرة تانية كمصروف عادي ولا كمصروف شهري ثابت.", "The budget deduction happens once only: when you tap Paid here. The payment is saved as an expense in the obligations category (that is what comes out of the budget) and also lowers the remaining amount, without being deducted again. Added interest only raises the remaining and never touches the budget. Do not record the same installment again as a normal expense or a recurring expense.")
     + (bud != null ? ' ' + tw("ميزانية الالتزامات: ", "Obligations budget: ") + fmt(bud) + tw("، اتصرف ", ", spent ") + fmt(spentObl) + tw("، الباقي ", ", left ") + fmt(bud - spentObl) : '') + '</p>';
-  function row(d){
+  function row(d, idx, count){
     var rem = debtRemaining(d), isLent = d.type === "lent", isCard = d.type === "card";
     var due = debtDue(d), paidM = debtPaidSum(d, month), intSum = debtInterestSum(d);
     var c = '<div class="card light" style="background:#eef2f7;color:#1a1a2e;margin-bottom:10px"><div style="font-weight:700">' + esc(d.name) + ' <span class="small">(' + debtTypeLabel(d.type) + ')</span></div>'
@@ -3922,13 +4082,19 @@ function renderDebts(){
         });
       }
     }
-    c += '<div style="margin-top:6px"><button type="button" class="link danger" onclick="delDebt(' + d.id + ')">' + tw("حذف", "Delete") + '</button></div></div>';
+    c += '<div style="margin-top:6px;display:flex;gap:10px;flex-wrap:wrap;align-items:center">'
+      + '<button type="button" class="link" onclick="toggleDebtEdit(' + d.id + ')">' + tw("تعديل", "Edit") + '</button>'
+      + '<button type="button" class="link" title="' + tw("اطلع فوق", "Move up") + '" onclick="moveDebt(' + d.id + ',-1)"' + (idx > 0 ? '' : ' disabled style="opacity:.35"') + '>▲</button>'
+      + '<button type="button" class="link" title="' + tw("انزل تحت", "Move down") + '" onclick="moveDebt(' + d.id + ',1)"' + (idx < count - 1 ? '' : ' disabled style="opacity:.35"') + '>▼</button>'
+      + '<button type="button" class="link danger" onclick="delDebt(' + d.id + ')">' + tw("حذف", "Delete") + '</button></div>';
+    if(String(debtEditId) === String(d.id)) c += debtEditForm(d);
+    c += '</div>';
     return c;
   }
   h += '<h3>' + tw("اللي عليك", "What you owe") + '</h3>';
-  h += owe.length ? owe.map(row).join('') : '<p class="small">' + tw("لسه مفيش. ضيف قسط ثابت أو كارت كريدت من الفورم تحت.", "None yet. Add a fixed installment or a credit card from the form below.") + '</p>';
+  h += owe.length ? owe.map(function(d, i){ return row(d, i, owe.length); }).join('') : '<p class="small">' + tw("لسه مفيش. ضيف قسط ثابت أو كارت كريدت من الفورم تحت.", "None yet. Add a fixed installment or a credit card from the form below.") + '</p>';
   h += '<h3>' + tw("اللي ليك (سلف)", "Owed to you (loans)") + '</h3>';
-  h += lent.length ? lent.map(row).join('') : '<p class="small">' + tw("لسه مفيش سلف.", "No loans yet.") + '</p>';
+  h += lent.length ? lent.map(function(d, i){ return row(d, i, lent.length); }).join('') : '<p class="small">' + tw("لسه مفيش سلف.", "No loans yet.") + '</p>';
   h += renderGameyaCards();
   h += '<hr><h3>' + tw("إضافة", "Add") + '</h3>'
     + '<label>' + tw("النوع:", "Type:") + '</label><select id="f_debt_type" onchange="onDebtTypeChange()">'
@@ -4412,7 +4578,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.4", "Version 2027-01-01 · v95.4") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.5", "Version 2027-01-01 · v95.5") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -8147,6 +8313,76 @@ if(location.search.indexOf("selftest") >= 0){
       eq(t2.amount, 12000);
       eq(t2.fee === undefined, true);
       eq(feesMonth(currentMonth()), 500);
+    });
+    reset();
+    t("debts: edit saves over the same record and keeps the payments", function(){
+      reset();
+      state.debts = [{id: 1, type: "inst", name: "تلاجة", total: 1200000, monthly: 100000, months: 12, paidBefore: 0, interest: [], repayments: [], norm: true}];
+      view = "debts"; render();
+      document.getElementById("pay_1").value = "1000";
+      document.getElementById("payacct_1").value = "نقدي";
+      payDebt(1);
+      eq(debtRemaining(debtById(1)), 1100000);
+      toggleDebtEdit(1);
+      eq(document.getElementById("ed_name_1").value, "تلاجة");
+      eq(document.getElementById("ed_monthly_1").value, "1000.00");
+      eq(document.getElementById("ed_months_1").value, "12");
+      document.getElementById("ed_name_1").value = "تلاجة المطبخ";
+      document.getElementById("ed_monthly_1").value = "1500";
+      document.getElementById("ed_months_1").value = "6";
+      document.getElementById("ed_total_1").value = "9000";
+      saveDebtEdit(1);
+      eq(state.debts.length, 1);
+      eq(debtById(1).id, 1);
+      eq(debtById(1).name, "تلاجة المطبخ");
+      eq(debtById(1).monthly, 150000);
+      eq(debtById(1).months, 6);
+      eq(debtRemaining(debtById(1)), 900000);
+      eq(debtPaidSum(debtById(1)), 100000);
+      eq(state.transactions.filter(function(t){ return t.debtId === 1; }).length, 1);
+      eq(debtEditId, null);
+      if(document.getElementById("ed_name_1")) throw new Error("edit form did not close");
+      var ei = debtEndInfo(debtById(1));
+      eq(ei.left, 6);
+      eq(ei.mismatch, null);
+      var saved = JSON.parse(localStorage.getItem(KEY));
+      eq(saved.debts[0].monthly, 150000);
+    });
+    t("debts: edit leaves the mismatch warning to show", function(){
+      reset();
+      state.debts = [{id: 1, type: "inst", name: "موبايل", total: 1200000, monthly: 100000, months: 12, paidBefore: 0, interest: [], repayments: [], norm: true}];
+      view = "debts"; render();
+      toggleDebtEdit(1);
+      document.getElementById("ed_total_1").value = "7500";
+      saveDebtEdit(1);
+      eq(debtRemaining(debtById(1)), 750000);
+      eq(debtById(1).monthly, 100000);
+      eq(debtById(1).total, 750000);
+      if(!debtEndInfo(debtById(1)).mismatch) throw new Error("mismatch warning missing");
+      render();
+      if(document.getElementById("app").textContent.indexOf("تنبيه: المتبقي") < 0) throw new Error("mismatch line missing from the card");
+    });
+    t("debts: move up and down changes the order only", function(){
+      reset();
+      state.debts = [
+        {id: 1, type: "inst", name: "أ", total: 100000, monthly: 100000, months: 1, interest: [], repayments: [], norm: true},
+        {id: 2, type: "inst", name: "ب", total: 200000, monthly: 100000, months: 2, interest: [], repayments: [], norm: true},
+        {id: 3, type: "lent", name: "ج", total: 300000, interest: [], repayments: []}
+      ];
+      view = "debts"; render();
+      var r1 = debtRemaining(debtById(1)), r2 = debtRemaining(debtById(2));
+      moveDebt(2, -1);
+      eq(state.debts[0].id, 2); eq(state.debts[1].id, 1); eq(state.debts[2].id, 3);
+      eq(debtRemaining(debtById(1)), r1); eq(debtRemaining(debtById(2)), r2);
+      eq(JSON.parse(localStorage.getItem(KEY)).debts[0].id, 2);
+      moveDebt(2, 1);
+      eq(state.debts[0].id, 1);
+      moveDebt(1, -1);
+      eq(state.debts[0].id, 1);
+      moveDebt(3, -1);
+      eq(state.debts[2].id, 3);
+      moveDebt(1, 1);
+      eq(state.debts[0].id, 2); eq(state.debts[1].id, 1);
     });
     reset();
     var passed = results.filter(function(r){ return r.indexOf("PASS") === 0; }).length;
