@@ -37,6 +37,11 @@ th { background:#eef1f5; }
 .card .debt-line { display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-top:3px; }
 .card .debt-line .nm { min-width:0; }
 .card .debt-line .amt { flex:0 0 auto; direction:ltr; unicode-bidi:isolate; white-space:nowrap; }
+/* سطر بند جوه صندوق الفايدة: الاسم وتحته نسبته، والمبلغ في ناحية تانية */
+.card .debt-line .rt { display:block; font-size:11px; opacity:.85; margin-top:1px; }
+.card .debt-line.int-item { margin-top:2px; padding-inline-start:14px; }
+.card .debt-line.int-group { font-weight:bold; }
+.card .debt-line.int-total { margin-top:8px; padding-top:8px; border-top:1px solid rgba(255,255,255,.35); font-weight:bold; }
 .card .num, .card .sub { color:#fff; }                    /* النص على الكروت الملوّنة أبيض صريح */
 .card.light, .card.light .num, .card.light .sub { color:#1a1a2e; }   /* الكروت الفاتحة نصها غامق */
 .card .tag { opacity:1; display:block; margin-top:8px; padding:5px 8px; border-radius:6px;
@@ -81,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.7</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v95.8</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3211,7 +3216,7 @@ function debtIntInfo(d, ei){
 /* الفايدة اللي لسه عليك (عرض بس): الأقساط اللي فيها فايدة = القسط × الأقساط الباقية - المتبقي (بتنقص مع كل دفعة)،
    والكروت = الفايدة اللي اتضافت ناقص الدفعات (بنعتبر الدفعات بتسدد الفايدة الأول)، بحد أقصى متبقي الكارت */
 function debtInterestSummary(){
-  var r = {inst: 0, instCount: 0, card: 0, cardCount: 0, remaining: 0};
+  var r = {inst: 0, instCount: 0, card: 0, cardCount: 0, remaining: 0, instItems: [], cardItems: []};
   (state.debts || []).forEach(function(d){
     if(d.type === "lent") return;
     r.remaining += debtRemaining(d);
@@ -3220,12 +3225,19 @@ function debtInterestSummary(){
       if(isum > 0){
         var c = Math.max(0, Math.min(debtRemaining(d), isum - debtPaidSum(d)));
         r.card += c; r.cardCount++;
+        if(c > 0){
+          var mo = cardRateMo(d);
+          r.cardItems.push({name: d.name, amount: c, rateMo: mo > 0 ? mo : null, card: true});
+        }
       }
       return;
     }
     if(!d.hasInt) return;
     var ii = debtIntInfo(d, debtEndInfo(d));
-    if(ii && ii.remTotalInt > 0){ r.inst += ii.remTotalInt; r.instCount++; }
+    if(ii && ii.remTotalInt > 0){
+      r.inst += ii.remTotalInt; r.instCount++;
+      r.instItems.push({name: d.name, amount: ii.remTotalInt, rateMo: (ii.remRate && ii.remRate.monthly > 0) ? ii.remRate.monthly : null, card: false});
+    }
   });
   r.total = r.inst + r.card;
   /* الكروت فايدتها جوه المتبقي أصلاً، فبنضيف فايدة الأقساط بس للأساس */
@@ -3868,8 +3880,16 @@ function monthObligations(month){
   return {total: total, paid: paid, left: Math.max(0, total - paid), items: items};
 }
 /* سطر في صندوق الفايدة جوه الكارت الأحمر: العنوان في ناحية والمبلغ في ناحية، والرقم معزول عشان مايتقلبش */
-function intSumLine(label, value){
-  return '<div class="debt-line"><span class="nm">' + label + '</span><span class="amt" dir="ltr">' + value + '</span></div>';
+function intSumLine(label, value, cls){
+  return '<div class="debt-line' + (cls ? ' ' + cls : '') + '"><span class="nm">' + label + '</span><span class="amt" dir="ltr">' + value + '</span></div>';
+}
+/* سطر بند: الاسم (معزول عشان مايتقلبش) وتحته نسبته الشهرية، والمبلغ في الناحية التانية */
+function intItemLine(it){
+  var rate = it.rateMo != null
+    ? numIso(it.rateMo.toFixed(2) + '%') + tw(it.card ? " شهري" : " شهري تقريبي", it.card ? " monthly" : " monthly (approx.)")
+    : tw("النسبة مش متحددة", "rate not set");
+  return '<div class="debt-line int-item"><span class="nm"><bdi>' + esc(it.name) + '</bdi><span class="rt">' + rate + '</span></span>'
+    + '<span class="amt" dir="ltr">' + fmt(it.amount) + '</span></div>';
 }
 function renderMonthCounter(month, oweTotal, intTotal){
   var o = monthObligations(month);
@@ -3884,12 +3904,13 @@ function renderMonthCounter(month, oweTotal, intTotal){
     + (q.any ? '<div id="int_summary" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35)">'
     +   '<div>' + tw("الفايدة اللي لسه عليك", "Interest you still owe") + '</div>'
     +   '<div class="num">' + fmt(q.total) + '</div>'
-    +   (q.inst > 0 ? intSumLine(tw("فايدة الأقساط الباقية", "Interest on the installments left"), fmt(q.inst)) : '')
-    +   (q.card > 0 ? intSumLine(tw("فايدة الكروت", "Card interest"), fmt(q.card)) : '')
-    +   intSumLine(tw("الإجمالي بالفايدة", "Total including interest"), fmt(q.base))
+    +   (q.inst > 0 ? intSumLine(tw("فايدة الأقساط الباقية", "Interest on the installments left"), fmt(q.inst), "int-group") + q.instItems.map(intItemLine).join('') : '')
+    +   (q.card > 0 ? intSumLine(tw("فايدة الكروت", "Card interest"), fmt(q.card), "int-group") + q.cardItems.map(intItemLine).join('') : '')
     +   intSumLine(tw("نسبة الفايدة من الإجمالي", "Interest share of the total"), pct1(q.pct) + '%')
     +   '<div class="sub">' + tw("للعرض بس، ومابتتخصمش من فلوسك مرتين.", "Shown only, not taken from your money twice.") + '</div>'
     +   (q.cardCount ? '<div class="sub">' + tw("الكروت: الدفعات بتسدد الفايدة الأول، والفايدة بتزيد لما تدوس «زودت فايدة».", "Cards: payments clear interest first, and interest goes up when you tap add interest.") + '</div>' : '')
+    +   '<div class="debt-line int-total"><span class="nm">' + tw("إجمالي كل اللي عليك بالفايدة", "Everything you owe, interest included") + '</span><span class="amt" dir="ltr">' + fmt(q.base) + '</span></div>'
+    +   '<div class="sub">' + tw("المتبقي + فايدة الأقساط الباقية (فايدة الكروت جوه المتبقي أصلاً).", "Remaining + interest on the installments left (card interest is already inside the remaining).") + '</div>'
     + '</div>' : '')
     + '<div style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,.35)">'
     +   '<div>' + tw("أقساط ", "Installments in ") + monthLabel(month) + '</div>'
@@ -4595,7 +4616,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.7", "Version 2027-01-01 · v95.7") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v95.8", "Version 2027-01-01 · v95.8") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -6276,10 +6297,19 @@ if(location.search.indexOf("selftest") >= 0){
       /* المتبقي: 1000000 + (800000+50000) + 300000 = 2150000 ؛ الأساس = المتبقي + فايدة الأقساط */
       eq(q.remaining, 2150000); eq(q.base, 2350000);
       eq(Math.abs(q.pct - 250000 / 2350000 * 100) < 1e-9, true);
+      /* كل بند لوحده: مجموع سطور الأقساط = فايدة الأقساط، ومجموع سطور الكروت = فايدة الكروت */
+      var sumI = 0; q.instItems.forEach(function(x){ sumI += x.amount; });
+      var sumC = 0; q.cardItems.forEach(function(x){ sumC += x.amount; });
+      eq(q.instItems.length, 1); eq(q.cardItems.length, 1);
+      eq(sumI, q.inst); eq(sumC, q.card);
+      eq(q.instItems[0].name, "Test L"); eq(q.cardItems[0].name, "Test N");
+      eq(q.cardItems[0].rateMo, null);                 /* كارت بلا نسبة: بنقول مش متحددة، مش 0% */
+      eq(q.instItems[0].rateMo != null, true);         /* القسط بنسبته المحسوبة من الأصل والقسط والمدة */
       var nt = state.transactions.length;
       view = "debts"; render();
       eq(state.transactions.length, nt);
       eq(!!document.getElementById("int_summary"), true);
+      eq(document.querySelectorAll("#int_summary .int-item").length, 2);
       /* دفع قسط فيه فايدة: المتبقي بينقص بجزء الأصل بس، فالفايدة الباقية بتنقص بجزء الفايدة من القسط (100000 - 1000000/12 = 16667) */
       document.getElementById("pay_1").value = "1000"; payDebt(1);
       var q2 = debtInterestSummary();
