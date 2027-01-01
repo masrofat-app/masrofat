@@ -86,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.2</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.3</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -3420,6 +3420,14 @@ function saveDebt(){
                     planOn: ty === "card" && (minPct > 0 || stmtDay > 0 || dueDay > 0)});
   persist(); render();
 }
+/* خانة الرسوم في دفع الالتزام: زي فورم المعاملة، بتظهر لما الحساب بنك (مش كاش) */
+function updatePayFeeVisibility(id){
+  var sel = document.getElementById("payacct_" + id), fw = document.getElementById("payfee_wrap_" + id),
+      fe = document.getElementById("payfee_" + id);
+  var show = !!(sel && feeAllowed(sel.value));
+  if(fw) fw.style.display = show ? "" : "none";
+  if(!show && fe) fe.value = "";      /* مخفية = مفيش رسوم، عشان ماتتجاهلش في صمت */
+}
 function payDebt(id){
   var d = debtById(id);
   if(!d || d.type === "lent") return;
@@ -3428,6 +3436,15 @@ function payDebt(id){
   catch(e){ __alertT(e.message); throw e; }
   if(amount > debtRemaining(d) && !(d.hasInt && d.monthly > 0 && amount <= d.monthly)){ __alertT(tw("المبلغ أكبر من المتبقي على الالتزام ده", "The amount is more than what remains on this item")); return; }
   var acct = document.getElementById("payacct_" + id).value;
+  var fee = 0;
+  if(feeAllowed(acct)){
+    var feEl = document.getElementById("payfee_" + id);
+    var feTxt = feEl ? String(feEl.value || "").trim() : "";
+    if(feTxt){
+      try{ fee = parseAmount(feTxt); }
+      catch(e){ __alertT(tw("الرسوم: ", "Fee: ") + e.message); throw e; }
+    }
+  }
   var ppart = null;
   if(d.hasInt && d.monthly > 0 && d.months > 0 && (d.type === "inst" || d.type === "borrowed")){
     var remNow = debtRemaining(d), eiNow = debtEndInfo(d);
@@ -3441,6 +3458,7 @@ function payDebt(id){
   var t = addTransaction("expense", amount, "التزامات", todayStr(), d.name, "fixed");
   if(ppart != null){ t.principalPart = ppart; t.ppFor = amount; }
   if(acct && acct !== "نقدي") t.bank = acct;
+  if(fee > 0){ t.fee = fee; getOrCreateCategory("رسوم", "expense"); }   /* رسوم التحويل: مصروف في «رسوم»، برّه المتبقي */
   t.debtId = d.id;
   persist(); render();
 }
@@ -4185,7 +4203,14 @@ function renderDebts(){
     }
     if(rem > 0){
       c += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="pay_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (!isLent && due ? money2(Math.min(due, rem)) : '') + '" placeholder="0.00" style="flex:1;min-width:90px">';
-      if(!isLent) c += '<select id="payacct_' + d.id + '" style="width:auto">' + acctOptions("نقدي") + '</select>';
+      if(!isLent){
+        c += '<select id="payacct_' + d.id + '" style="width:auto" onchange="updatePayFeeVisibility(' + d.id + ')">' + acctOptions("نقدي") + '</select>';
+        /* رسوم التحويل زي فورم إضافة المعاملة بالظبط: بتظهر مع البنك بس، وبتتخصم من الحساب زيادة عن الدفعة */
+        c += '<div id="payfee_wrap_' + d.id + '" style="display:none;width:100%;margin-top:4px">'
+          + '<label for="payfee_' + d.id + '" class="small">' + tw("رسوم التحويل (اختياري):", "Transfer fee (optional):") + '</label>'
+          + '<input id="payfee_' + d.id + '" dir="ltr" inputmode="decimal" placeholder="0.00">'
+          + '</div>';
+      }
       c += '<button type="button" onclick="' + (isLent ? 'receiveLent' : 'payDebt') + '(' + d.id + ')">' + (isLent ? tw("استلمت", "Received") : tw("دفعت", "Paid")) + '</button></div>';
     } else {
       c += '<div class="small">' + tw("خلص ✓", "Done ✓") + '</div>';
@@ -4699,7 +4724,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.2", "Version 2027-01-01 · v97.2") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.3", "Version 2027-01-01 · v97.3") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -8187,6 +8212,37 @@ if(location.search.indexOf("selftest") >= 0){
       eq(q.base, q.remaining + q.inst);
       view = "debts"; render();
       eq(document.getElementById("app").textContent.indexOf("الأصل اللي لسه عليك") >= 0, true);
+    });
+    t("debts: paying by bank takes the transfer fee and records it in «رسوم»", function(){
+      reset();
+      state.lang = "ar";
+      state.openingBalances = {"بنك A": 5000000};
+      state.openingSince = "2026-01";
+      state.transactions = [];
+      state.nextId = 500;
+      state.debts = [{id: 1, type: "inst", name: "Test loan", total: 1200000, monthly: 100000, months: 12,
+                      paidBefore: 0, norm: true, hasInt: false, interest: [], repayments: []}];
+      view = "debts"; render();
+      eq(document.getElementById("payfee_wrap_1").style.display, "none");   /* نقدي: مفيش خانة رسوم */
+      document.getElementById("payacct_1").value = "بنك A"; updatePayFeeVisibility(1);
+      eq(document.getElementById("payfee_wrap_1").style.display, "");       /* بنك: الخانة بتظهر */
+      document.getElementById("payfee_1").value = "0.50";
+      document.getElementById("pay_1").value = "1000";
+      payDebt(1);
+      var t1 = state.transactions[0];
+      eq(t1.amount, 100000);
+      eq(t1.fee, 50);
+      eq(t1.bank, "بنك A");
+      eq(debtRemaining(debtById(1)), 1100000);        /* الرسوم مش جزء من المتبقي */
+      eq(state.categories.expense.indexOf("رسوم") >= 0, true);
+      var feeRow = monthReport(todayStr().slice(0,7)).categories.filter(function(c){ return c.name === "رسوم"; })[0];
+      eq(feeRow.spent, 50);
+      /* رجوع لكاش: الخانة تختفي والقيمة تتمسح */
+      view = "debts"; render();
+      document.getElementById("payfee_1").value = "0.50";
+      document.getElementById("payacct_1").value = "نقدي"; updatePayFeeVisibility(1);
+      eq(document.getElementById("payfee_wrap_1").style.display, "none");
+      eq(document.getElementById("payfee_1").value, "");
     });
     t("debts: a full installment with interest splits into principal and interest", function(){
       reset();
