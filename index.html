@@ -86,7 +86,7 @@ button.danger { color:#c62828; }
   <button id="langToggle" type="button" onclick="__toggleLang()" style="margin-inline-start:auto">EN</button>
 </nav>
 <main id="app"></main>
-<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.3</div>
+<div id="verstamp" onclick="__checkUpdate()">نسخة 2027-01-01 · v97.4</div>
 <script>
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0){
   navigator.serviceWorker.register("sw.js", {updateViaCache:"none"}).then(function(reg){
@@ -137,9 +137,9 @@ var GROUP_LABELS = {needs:"احتياجات", wants:"رغبات", savings:"اد�
 var DEFAULT_GROUPS = {"أكل ومشروبات":"needs","مواصلات":"needs","سكن":"needs","فواتير":"needs","صحة":"needs","تعليم":"needs","التزامات":"needs","تسوق":"wants","ترفيه":"wants","دخان":"wants","أخرى":"wants","ادخار":"savings","رسوم":"needs"};
 
 function defaultState(){
-  return {lang:"ar", fixedSalary:1700000, savingsTarget:400000, goals:{car:0, apartment:0}, recurring:[], accounts:[], debts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
+  return {lang:"ar", fixedSalary:1200000, savingsTarget:300000, goals:{car:0, apartment:0}, recurring:[], accounts:[], debts:[], nextId:1, transactions:[], budgets:{}, groups:Object.assign({}, DEFAULT_GROUPS),
           categories:{expense:DEFAULT_EXPENSE.slice(), income:DEFAULT_INCOME.slice()},
-          openingBalances:{},openingSince:null,payday:0,bills:[],acctNames:{},savingsAccts:["كارت T"],gameyat:[],cardsTotal:600000,cardPlanSeed:null};
+          openingBalances:{},openingSince:null,payday:0,bills:[],acctNames:{},savingsAccts:["كارت T"],gameyat:[],cardsTotal:400000,cardPlanSeed:null};
 }
 function loadState(){
   try{
@@ -172,10 +172,6 @@ function migrate(){
   if(!state.groups["دخان"]){ state.groups["دخان"] = "wants"; changed = true; }
   if(!Array.isArray(state.accounts)){ state.accounts = []; changed = true; }
   if(!Array.isArray(state.debts)){ state.debts = []; changed = true; }
-  /* أرقام خطة الكارتين بتتكتب مرة واحدة على الكارتين الموجودين بالفعل */
-  if(seedCardPlans()) changed = true;
-  /* تصحيح رصيد كارت N لو الجهاز لسه شايل الرقم القديم 36,623.80 */
-  if(fixCardBalanceN()) changed = true;
   if(!Array.isArray(state.savingsAccts) || !state.savingsAccts.length){ state.savingsAccts = ["كارت T"]; changed = true; }
   if(!Array.isArray(state.gameyat)){ state.gameyat = []; changed = true; }
   /* من v95.4: قسط الجمعية بقى بيتسجل بس بدوسة «دفع القسط». أي حركة جمعية قديمة اتسجلت
@@ -2954,7 +2950,7 @@ function debtDue(d){
    وفيه مبلغ واحد بيتدفع كل شهر على الكارتين (state.cardsTotal، افتراضي 6,000).
    التطبيق بيوزعه لوحده: كل كارت بياخد الحد الأدنى بتاعه، والباقي بيروح للكارت الأعلى فايدة،
    ولما الكارت الأعلى يخلص الباقي كله بيروح للتاني. وكل ده بيتحسب من الأرصدة كل مرة. */
-function cardsMonthlyTotal(){ return state.cardsTotal > 0 ? state.cardsTotal : 600000; }
+function cardsMonthlyTotal(){ return state.cardsTotal > 0 ? state.cardsTotal : 400000; }
 function normDigits(s){
   return String(s == null ? "" : s)
     .replace(/[٠-٩]/g, function(ch){ return String("٠١٢٣٤٥٦٧٨٩".indexOf(ch)); })
@@ -3077,49 +3073,9 @@ function cardProjection(list, total){
 function setDebtRemaining(d, target){
   d.total = Math.max(0, target - debtInterestSum(d) + debtPrincipalPaid(d));
 }
-/* أرقام الكارتين اللي هو قالها (2026-12-30): كارت H = HSBC Platinum، كارت N = Next Bank (valU).
-   بتتكتب مرة واحدة على الكارتين الموجودين بالفعل، وبعد كده هو اللي بيحدث الأرقام. */
-function seedCardPlans(){
-  if(state.cardPlanSeed === "2026-12-30b") return false;
-  var seed = {
-    "كارت H": {bal: 2965587, mo: 4.42, stmt: 9, due: 3, minPct: 5, minFloor: 5000},
-    "كارت N": {bal: 3264500, mo: 4.20, stmt: 4, due: 29, minPct: 9.43, minFloor: 0}
-  };
-  /* النسخة الأولى كتبت 10.6% لكارت N؛ التانية بتصلّح النسبة بس ومبتلمسش حاجة هو عدلها */
-  var second = state.cardPlanSeed === "2026-12-30";
-  var hit = false;
-  (state.debts || []).forEach(function(d){
-    if(!d || d.type !== "card") return;
-    var nm = String(d.name || "").replace(/\s+/g, " ").trim();
-    var p = seed[nm];
-    if(!p) return;
-    if(second){
-      if(nm === "كارت N" && d.minPct === 10.6){ d.minPct = p.minPct; hit = true; }
-      return;
-    }
-    setDebtRemaining(d, p.bal);
-    d.stmtDay = p.stmt; d.dueDay = p.due;
-    d.rateMo = p.mo; d.rate = Math.round(p.mo * 12 * 100) / 100;
-    d.minPct = p.minPct; d.minFloor = p.minFloor; d.planOn = true;
-    hit = true;
-  });
-  if(!second || hit) state.cardPlanSeed = "2026-12-30b";
-  return hit;
-}
-/* تصحيح لمرة واحدة: كارت N كان متسجل بـ 36,623.80 قبل دفعة 1 ديسمبر، والصح 32,645.
-   بيشتغل لو الاسم «كارت N» أو لو الرصيد نفسه لسه 36,623.80، ومبيلمسش أي حاجة هو عدّلها بعد كده. */
-function fixCardBalanceN(){
-  if(state.cardFixN === "2026-12-30") return false;
-  var stale = 3662380, right = 3264500, hit = false;
-  (state.debts || []).forEach(function(d){
-    if(!d || d.type !== "card") return;
-    var nm = String(d.name || "").replace(/\s+/g, " ").trim();
-    if(nm !== "كارت N" && Math.abs(debtRemaining(d) - stale) >= 500) return;
-    if(Math.abs(debtRemaining(d) - stale) < 500){ setDebtRemaining(d, right); hit = true; }
-  });
-  state.cardFixN = "2026-12-30";
-  return hit;
-}
+/* أرقام الكارتين اللي كانت بتتكتب مرة واحدة على جهازه اتشالت من الكود العام (كانت أرقامه الحقيقية).
+   الأرقام بقت بتتكتب من على كارت كل كارت بنفسه، وده اللي بيعمله أصلاً بعد كل كشف. */
+
 function setCardsTotal(){
   var el = document.getElementById("f_cards_total");
   var v = 0;
@@ -4150,7 +4106,7 @@ function renderDebts(){
             + '<input id="cfloor_' + d.id + '" dir="ltr" inputmode="decimal" value="' + (d.minFloor > 0 ? money2(d.minFloor) : '') + '">'
             + '<p><button type="button" onclick="saveCardPlan(' + d.id + ')">' + tw("حفظ أرقام الكارت", "Save card numbers") + '</button></p>'
           + '</div>'
-          + '<div class="small">' + tw("حدّث الرصيد بعد كل كشف، والفايدة الشهرية زي ما البنك بيقولها (مثال: 4.42). الحد الأدنى بيتحسب نسبة من الرصيد كل شهر، فبينزل لوحده مع الرصيد. الأرضية بتمسك لو النسبة أقل منها، والمبلغ الثابت بيشتغل لو النسبة فاضية.", "Update the balance after each statement, and the monthly rate as the bank quotes it (e.g. 4.42). The minimum is worked out as a share of the balance each month, so it falls with the balance. The floor applies when that share is smaller, and the fixed amount applies only when the share is empty.") + '</div>'
+          + '<div class="small">' + tw("حدّث الرصيد بعد كل كشف، والفايدة الشهرية زي ما البنك بيقولها (مثال: 3.5). الحد الأدنى بيتحسب نسبة من الرصيد كل شهر، فبينزل لوحده مع الرصيد. الأرضية بتمسك لو النسبة أقل منها، والمبلغ الثابت بيشتغل لو النسبة فاضية.", "Update the balance after each statement, and the monthly rate as the bank quotes it (e.g. 3.5). The minimum is worked out as a share of the balance each month, so it falls with the balance. The floor applies when that share is smaller, and the fixed amount applies only when the share is empty.") + '</div>'
           + '</div>';
       }
       if(!isCard && d.monthly > 0){
@@ -4271,7 +4227,7 @@ function renderDebts(){
     + '<p class="small">' + tw("لو كتبت تاريخ البداية والمدة، التطبيق يحسب لوحده كام قسط عدّى. ولو كتبت العدد بإيدك هيستخدمه هو. ده مجرد عدّ ومبيتسجلش كمصروف ومبيمسش الميزانية.", "With a start date and duration the app counts the installments already passed. If you type the number yourself, that is used instead. It is only a count: nothing is recorded as an expense and the budget is untouched.") + '</p>'
     + '<p class="small">' + tw("لو كتبت القسط والمدة وسيبت «المبلغ المتبقي» فاضي، التطبيق يحسبه (القسط × عدد الشهور). ولو القسط شغال بقاله شهور اكتب المتبقي دلوقتي.", "If you enter the installment and duration and leave \"Amount remaining\" empty, the app computes it (installment x months). If the plan is already running, enter what remains now.") + '</p></div>'
     + '<div id="f_debt_card_wrap" style="display:none"><label>' + tw("الحد الأدنى بمبلغ ثابت (اختياري):", "Fixed minimum amount (optional):") + '</label><input id="f_debt_min" dir="ltr" inputmode="decimal" placeholder="300">'
-    + '<label>' + tw("الفايدة الشهرية % (اختياري، زي ما البنك بيقولها):", "Monthly interest % (optional, as the bank quotes it):") + '</label><input id="f_debt_rate" dir="ltr" inputmode="decimal" placeholder="4.42">'
+    + '<label>' + tw("الفايدة الشهرية % (اختياري، زي ما البنك بيقولها):", "Monthly interest % (optional, as the bank quotes it):") + '</label><input id="f_debt_rate" dir="ltr" inputmode="decimal" placeholder="3.5">'
     + '<label>' + tw("الحد الأدنى نسبة من الرصيد % (اختياري):", "Minimum as a share of the balance % (optional):") + '</label><input id="f_debt_minpct" dir="ltr" inputmode="decimal" placeholder="5">'
     + '<label>' + tw("أرضية الحد الأدنى (اختياري):", "Minimum floor (optional):") + '</label><input id="f_debt_minfloor" dir="ltr" inputmode="decimal" placeholder="50">'
     + '<label>' + tw("يوم كشف الحساب (1-31، اختياري):", "Statement day (1-31, optional):") + '</label><input id="f_debt_stmt" dir="ltr" inputmode="numeric" placeholder="9">'
@@ -4724,7 +4680,7 @@ function render(){
   var lt = document.getElementById("langToggle");
   if(lt) lt.textContent = state.lang === "en" ? "عربي" : "EN";
   var vs = document.getElementById("verstamp");
-  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.3", "Version 2027-01-01 · v97.3") + " · " + tw("دوس للتحديث", "tap to update");
+  if(vs) vs.textContent = tw("نسخة 2027-01-01 · v97.4", "Version 2027-01-01 · v97.4") + " · " + tw("دوس للتحديث", "tap to update");
   if(view === "add") fillCats();
 }
 
@@ -5276,7 +5232,7 @@ if(location.search.indexOf("selftest") >= 0){
         + "1 Dec 2026\n"
         + "1\nDec\n"
         + "SALARY TRANSFER\n"
-        + "EGP +17,000.00\n"
+        + "EGP +12,000.00\n"
         + "1 Dec\n"
         + "IPN-D DEBIT TRANSFER to My cc, Trx ID:cc99dd88\n"
         + "EGP -2,000.00\n"
@@ -5293,7 +5249,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(transfer.amount, 300000); eq(transfer.internal, false);
       eq(transfer.note.indexOf("Trx ID:aa22bb33") >= 0, true);   /* رقم العملية محفوظ للربط */
       var sal = res.items[2];
-      eq(sal.date, "2026-12-01"); eq(sal.type, "income"); eq(sal.amount, 1700000);
+      eq(sal.date, "2026-12-01"); eq(sal.type, "income"); eq(sal.amount, 1200000);
       eq(sal.category, "راتب"); eq(sal.nature, "fixed");
       var own = res.items[3];
       eq(own.internal, true); eq(own.include, false);              /* تحويل داخلي مش محدد */
@@ -5410,10 +5366,10 @@ if(location.search.indexOf("selftest") >= 0){
       eq(parseBankSms("Your card/account was debited by EGP10.00 on 31/12 08:00 - IPN transfer to X ref r9.").items[0].date, ey2 + "-12-31");
     });
     t("bank SMS parse, Arabic (بنك C)", function(){
-      var sal = parseBankSms("تم اضافة 17000.00 جم إلى حساب  يوم 29/11 14:06  - تحويل مرتبات");
+      var sal = parseBankSms("تم اضافة 12000.00 جم إلى حساب  يوم 29/11 14:06  - تحويل مرتبات");
       eq(sal.items.length, 1);
       var s = sal.items[0];
-      eq(s.type, "income"); eq(s.amount, 1700000); eq(s.date, "2026-11-29");
+      eq(s.type, "income"); eq(s.amount, 1200000); eq(s.date, "2026-11-29");
       eq(s.bank, "بنك C"); eq(s.category, "راتب"); eq(s.nature, "fixed");
       var gen = parseBankSms("تم اضافة 40500.00 جم إلى حساب  يوم 26/11 15:45  - تحويل");
       eq(gen.items.length, 1);
@@ -5635,16 +5591,16 @@ if(location.search.indexOf("selftest") >= 0){
     });
 
     /* ----- المرتب الثابت وقاعدة 50/30/20 ----- */
-    t("default fixed salary 17000", function(){ eq(defaultState().fixedSalary, 1700000); });
+    t("default fixed salary is a round invented figure", function(){ eq(defaultState().fixedSalary, 1200000); });
     t("50/30/20 uses fixed salary base when set", function(){
       reset();
       addTransaction("income", 1000000, "راتب", "2026-11-28", "");
       addTransaction("expense", 400000, "سكن", "2026-12-02", "");
       var g = groupReport("2026-12");
       eq(g.salaryBase, true);
-      eq(g.income, 1700000);
+      eq(g.income, 1200000);
       eq(g.sums.needs, 400000);
-      eq(Math.round(g.sums.needs / g.income * 100), 24);
+      eq(Math.round(g.sums.needs / g.income * 100), 33);
     });
     t("50/30/20 falls back to month income when salary empty", function(){
       reset(); state.fixedSalary = 0;
@@ -5666,7 +5622,7 @@ if(location.search.indexOf("selftest") >= 0){
     /* ----- الادخار والأهداف ----- */
     t("savings defaults", function(){
       var s = defaultState();
-      eq(s.savingsTarget, 400000);
+      eq(s.savingsTarget, 300000);
       eq(s.goals.car, 0); eq(s.goals.apartment, 0);
     });
     t("savingsMonth sums savings-group expenses only", function(){
@@ -5720,7 +5676,7 @@ if(location.search.indexOf("selftest") >= 0){
       reset();
       addTransaction("expense", 310000, "أكل ومشروبات", todayStr(), "");
       var lf = leftoverForecast(currentMonth());
-      eq(lf.base, 1700000);
+      eq(lf.base, 1200000);
       eq(lf.salaryBase, true);
       eq(lf.forecast > 0, true);
       eq(lf.count, 1);
@@ -6363,53 +6319,53 @@ if(location.search.indexOf("selftest") >= 0){
 
     t("installment interest comes from the plan, not from dividing the remaining", function(){
       reset();
-      /* زي Fawry cash loan 1: أصل 10,000 على 6 شهور، قسط 1,991.65، اتدفع 4، المتبقي 3,983.30 = 2 قسط */
-      state.debts = [{id: 11, type: "inst", name: "F", total: 398330, monthly: 199165, months: 6, principal: 1000000, start: "2026-01-01", paidBefore: 4, hasInt: true, norm: true, interest: [], repayments: []}];
+      /* أصل 12,000 على 6 شهور، قسط 2,200، اتدفع 4، المتبقي 4,400 = 2 قسط */
+      state.debts = [{id: 11, type: "inst", name: "F", total: 440000, monthly: 220000, months: 6, principal: 1200000, start: "2026-01-01", paidBefore: 4, hasInt: true, norm: true, interest: [], repayments: []}];
       state.transactions = [];
       var e = debtEndInfo(state.debts[0]);
-      eq(e.left, 2); eq(debtRemaining(state.debts[0]), 398330);
+      eq(e.left, 2); eq(debtRemaining(state.debts[0]), 440000);
       var ii = debtIntInfo(state.debts[0], e);
       eq(ii.fromPlan, true); eq(ii.inside, true);
-      eq(ii.remInt, 32498); eq(ii.remTotalInt, 64996);
-      eq(ii.principalLeft, 333334); eq(ii.totalToPay, 398330);
+      eq(ii.remInt, 20000); eq(ii.remTotalInt, 40000);
+      eq(ii.principalLeft, 400000); eq(ii.totalToPay, 440000);
       var q = debtInterestSummary();
-      eq(q.inst, 64996); eq(q.total, 64996); eq(q.base, 398330);
+      eq(q.inst, 40000); eq(q.total, 40000); eq(q.base, 440000);
       view = "debts"; render();
       var html = document.body.innerHTML;
-      eq(html.indexOf("649.96") >= 0, true);
-      eq(html.indexOf("3,333.34") >= 0, true);
+      eq(html.indexOf(fmt(40000)) >= 0, true);
+      eq(html.indexOf(fmt(400000)) >= 0, true);
       eq(html.indexOf("الفايدة جوه المتبقي") >= 0, true);
       /* نفس البند من غير أصل معروف: زي الأول، والفايدة صفر لأن المتبقي = القسط × الأقساط */
       state.debts[0].principal = 0;
       var ii0 = debtIntInfo(state.debts[0], debtEndInfo(state.debts[0]));
-      eq(ii0.fromPlan, false); eq(ii0.remTotalInt, 0); eq(ii0.totalToPay, 398330);
+      eq(ii0.fromPlan, false); eq(ii0.remTotalInt, 0); eq(ii0.totalToPay, 440000);
       render();
       eq(document.body.innerHTML.indexOf("اكتب «أصل القسط الأصلي»") >= 0, true);
     });
     t("remaining smaller than installments x installment: principal only, counted once", function(){
       reset();
-      /* مثال: المتبقي 17,940 و19 قسط × 1,524.98 = 28,974.62 */
-      state.debts = [{id: 12, type: "inst", name: "S", total: 1794000, monthly: 152498, months: 21, start: "2026-01-01", paidBefore: 2, hasInt: true, norm: true, interest: [], repayments: []}];
+      /* مثال: المتبقي 10,000 و20 قسط × 900 = 18,000 */
+      state.debts = [{id: 12, type: "inst", name: "S", total: 1000000, monthly: 90000, months: 20, start: "2026-01-01", paidBefore: 0, hasInt: true, norm: true, interest: [], repayments: []}];
       state.transactions = [];
       var e = debtEndInfo(state.debts[0]);
-      eq(e.left, 19);
+      eq(e.left, 20);
       var ii = debtIntInfo(state.debts[0], e);
       eq(ii.fromPlan, false); eq(ii.inside, false);
-      eq(ii.remTotalInt, 152498 * 19 - 1794000);
-      eq(ii.principalLeft, 1794000);
-      eq(ii.totalToPay, 152498 * 19);
+      eq(ii.remTotalInt, 90000 * 20 - 1000000);
+      eq(ii.principalLeft, 1000000);
+      eq(ii.totalToPay, 90000 * 20);
       var q = debtInterestSummary();
-      eq(q.inst, 152498 * 19 - 1794000); eq(q.base, q.remaining + q.inst);
+      eq(q.inst, 90000 * 20 - 1000000); eq(q.base, q.remaining + q.inst);
       view = "debts"; render();
       eq(document.body.innerHTML.indexOf("أقل من") >= 0, true);
       eq(document.body.innerHTML.indexOf("الفايدة مش جواه") >= 0, true);
       /* ولو أصل القسط معروف: الفايدة من الخطة برضه، والمتبقي أصل بس */
-      state.debts[0].principal = 2100000;
+      state.debts[0].principal = 1500000;
       var ii2 = debtIntInfo(state.debts[0], debtEndInfo(state.debts[0]));
       eq(ii2.fromPlan, true); eq(ii2.inside, false);
-      eq(ii2.remTotalInt, 52498 * 19); eq(ii2.principalLeft, 1794000);
+      eq(ii2.remTotalInt, 15000 * 20); eq(ii2.principalLeft, 1000000);
       /* الأصل المسجل أقل من أصل الخطة، فالإجمالي = الأصل المسجل + فايدة الخطة (من غير أي رقم مخترع) */
-      eq(ii2.totalToPay, 1794000 + 52498 * 19);
+      eq(ii2.totalToPay, 1000000 + 15000 * 20);
     });
     t("interest percentage and approximate annual rate", function(){
       /* 12 أقساط × 1000 على أصل 10000: فايدة 2000 = 20% */
@@ -7084,14 +7040,14 @@ if(location.search.indexOf("selftest") >= 0){
       state.openingBalances = {"بنك A": 0, "بنك C": 0};
       state.openingSince = currentMonth();
       state.savingsTarget = 0; state.recurring = []; state.bills = [];
-      addTransaction("income", 1700000, "راتب", todayStr(), "المرتب", "fixed").bank = "بنك C";
+      addTransaction("income", 1200000, "راتب", todayStr(), "المرتب", "fixed").bank = "بنك C";
       addTransaction("income", 11500, "دخل إضافي", todayStr(), "حاجة صغيرة", "variable").bank = "بنك C";
       /* حاجات مش دخل ومينفعش تدخل في الرقم */
       state.transactions.push({id: state.nextId++, type: "transfer", amount: 90000, category: "تحويل",
         date: todayStr(), note: "تحويل", nature: "fixed", bank: "بنك A", toBank: "بنك C"});
       addTransaction("expense", 5000, "أخرى", todayStr(), "", "variable").bank = "بنك A";
       var rep = monthReport(currentMonth());
-      eq(rep.income, 1711500);
+      eq(rep.income, 1211500);
       var rows = monthIncomeRows(currentMonth());
       eq(rows.length, 2);
       eq(rows[0].type, "income");
@@ -7106,15 +7062,15 @@ if(location.search.indexOf("selftest") >= 0){
       state.openingBalances = {"بنك A": 53941, "بنك C": 1697594, "نقدي": 6000};
       state.openingSince = currentMonth();
       state.payday = 28; state.savingsTarget = 500000; state.recurring = []; state.bills = [];
-      addTransaction("income", 1700000, "راتب", todayStr(), "", "fixed").bank = "بنك C";
+      addTransaction("income", 1200000, "راتب", todayStr(), "", "fixed").bank = "بنك C";
       addTransaction("expense", 4500, "أخرى", todayStr(), "", "variable").bank = "بنك A";
       var s = spendableToday(), t = spendTodayLine(s);
-      eq(s.cash, 3453035);                       /* 494.41 + 33,975.94 + 60.00 */
+      eq(s.cash, 2953035);                       /* 494.41 + 33,975.94 + 60.00 */
       eq(s.goal, 500000);
-      eq(s.left, 2953035);
-      eq(t.share, Math.floor(2953035 / s.days)); /* الأساس اللي مكتوب في الكارت */
+      eq(s.left, 2453035);
+      eq(t.share, Math.floor(2453035 / s.days)); /* الأساس اللي مكتوب في الكارت */
       eq(spendShown(s), t.share - 4500);
-      eq(t.next, Math.floor(2953035 / (s.days - 1)));
+      eq(t.next, Math.floor(2453035 / (s.days - 1)));
       view = "home"; render();
       var card = document.getElementById("spend_break").parentElement;
       var txt = card.textContent.replace(/\s+/g, " ");
@@ -8028,7 +7984,7 @@ if(location.search.indexOf("selftest") >= 0){
       state.savingsTarget = 0;
       state.openingBalances = {"بنك A": 5000000};
       state.openingSince = "2026-01";
-      state.debts = [{id: 1, type: "inst", name: "Test washer", total: 2604500, monthly: 200000, months: 13, paidBefore: 0, norm: true, interest: [], repayments: []}];
+      state.debts = [{id: 1, type: "inst", name: "Test washer", total: 2500000, monthly: 200000, months: 13, paidBefore: 0, norm: true, interest: [], repayments: []}];
       state.gameyat = [{id: 5, name: "Test circle", amount: 400000, startMonth: currentMonth(), months: 6, turns: [3, 6], payout: 800000, note: ""}];
       state.transactions = [];
       state.nextId = 950;
@@ -8039,7 +7995,7 @@ if(location.search.indexOf("selftest") >= 0){
       eq(t0.indexOf("إجمالي اللي عليك") >= 0, true);
       eq(t0.indexOf("إجمالي اللي عليك") < t0.indexOf("أقساط"), true);   /* الإجمالي فوق */
       eq(t0.indexOf("أقساط") >= 0, true);
-      eq(t0.indexOf("26,045.00") >= 0, true);        /* إجمالي الدين */
+      eq(t0.indexOf("25,000.00") >= 0, true);        /* إجمالي الدين */
       eq(t0.indexOf("6,000.00") >= 0, true);         /* 2,000 + 4,000 */
       eq(t0.indexOf("فاضل 6,000.00") >= 0, true);
       /* دفع قسط الدين من الكارت */
@@ -8048,7 +8004,7 @@ if(location.search.indexOf("selftest") >= 0){
       var top2 = document.querySelector("#app .card.expense").textContent;
       eq(top2.indexOf("فاضل 4,000.00") >= 0, true);   /* الفاضل نقص في نفس الكارت */
       eq(top2.indexOf("6,000.00") >= 0, true);        /* الإجمالي ثابت */
-      eq(top2.indexOf("24,045.00") >= 0, true);       /* الدين الكلي نقص */
+      eq(top2.indexOf("23,000.00") >= 0, true);       /* الدين الكلي نقص */
       /* دفع قسط الجمعية كمان */
       document.getElementById("gam_paym_5").value = currentMonth();
       gameyaPayManual(5);
@@ -8157,15 +8113,15 @@ if(location.search.indexOf("selftest") >= 0){
       state.lang = "ar";
       state.cardsTotal = 600000;
       state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 1000000, rateMo: 4.42, minPay: 150752, minPct: 0, minFloor: 0,
-         stmtDay: 9, dueDay: 3, planOn: true, interest: [{date: "2026-12-05", amount: 50000}], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 1000000, rateMo: 4.2, minPay: 345499, minPct: 0, minFloor: 0,
-         stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
+        {id: 1, type: "card", name: "كارت A", total: 1000000, rateMo: 3, minPay: 100000, minPct: 0, minFloor: 0,
+         stmtDay: 12, dueDay: 5, planOn: true, interest: [{date: "2026-12-05", amount: 50000}], repayments: []},
+        {id: 2, type: "card", name: "كارت B", total: 1000000, rateMo: 2.5, minPay: 250000, minPct: 0, minFloor: 0,
+         stmtDay: 20, dueDay: 10, planOn: true, interest: [], repayments: []}
       ];
       var q = debtInterestSummary();
       eq(q.cardItems.length, 0);            /* مفيش كارت برّه الخطة */
       eq(q.planItems.length, 2);            /* الكارتين من خطة الدفع */
-      eq(q.planItems[1].name, "كارت N");
+      eq(q.planItems[1].name, "كارت B");
       eq(q.planItems[1].amount > 0, true);  /* كارت N بقى ليه فايدة من نسبته */
       eq(q.card, q.planInt);                /* فايدة الكروت = فايدة الخطة */
       eq(q.cardRec, 50000);                 /* المسجلة للعرض بس */
@@ -8175,40 +8131,40 @@ if(location.search.indexOf("selftest") >= 0){
       eq(q.total, q.card);
       view = "debts"; render();
       var txt = document.getElementById("app").textContent;
-      eq(txt.indexOf("كارت N") >= 0, true);
+      eq(txt.indexOf("كارت B") >= 0, true);
       eq(txt.indexOf("فايدة الكروت (من خطة الدفع)") >= 0, true);
       eq(txt.indexOf("فايدة مسجلة جوه الرصيد") >= 0, true);
     });
     t("debts: card payoff months charge the month's interest before the payment", function(){
       reset();
       state.lang = "ar";
-      state.cardsTotal = 254501;
-      state.debts = [{id: 1, type: "card", name: "كارت H", total: 1000000, rateMo: 4.42, minPay: 254501,
+      state.cardsTotal = 300000;
+      state.debts = [{id: 1, type: "card", name: "كارت A", total: 1000000, rateMo: 3, minPay: 300000,
                       minPct: 0, minFloor: 0, planOn: true, interest: [], repayments: []}];
       var proj = cardProjection(cardList(), cardsMonthlyTotal());
-      eq(proj.cards[0].months, 5);          /* 10,000 على 4.42% شهري ودفعة 2,545.01 */
+      eq(proj.cards[0].months, 4);          /* 10,000 على 3% شهري ودفعة 3,000 */
       eq(proj.cards[0].done, true);
       var last = proj.rows[proj.rows.length - 1];
       eq(last.bal[1], 0);                   /* مايفضلش رصيد صغير بيكمّل شهور زيادة */
-      eq(proj.rows.length, 5);
+      eq(proj.rows.length, 4);
     });
     t("debts: stale original principal is fixed in the principal line and flagged", function(){
       reset();
       state.lang = "ar";
-      state.debts = [{id: 1, type: "borrowed", name: "Test loan", total: 1794000, monthly: 152498, months: 21,
-                      hasInt: true, principal: 1794000, paidBefore: 2, start: "2026-11", interest: [], repayments: []}];
+      state.debts = [{id: 1, type: "borrowed", name: "Test loan", total: 1000000, monthly: 90000, months: 20,
+                      hasInt: true, principal: 1000000, paidBefore: 2, start: "2026-11", interest: [], repayments: []}];
       var d = debtById(1);
       var ii = debtIntInfo(d, debtEndInfo(d));
-      eq(ii.left, 19);
-      eq(ii.rem, 1794000);
+      eq(ii.left, 18);
+      eq(ii.rem, 1000000);
       eq(ii.remStale, true);
-      eq(ii.principalLeft, 85429 * 19);     /* 19 قسط × 854.29 = 16,231.51 */
-      eq(ii.remTotalInt, 1274311);          /* 12,743.11 */
-      /* الإجمالي بيفضل مبني على المتبقي المسجل (17,940) عشان كل رقم يتجمع قدامه */
-      eq(ii.totalToPay, 1794000 + 1274311);
+      eq(ii.principalLeft, 50000 * 18);     /* 18 قسط × 500 = 9,000 */
+      eq(ii.remTotalInt, 40000 * 18);       /* 7,200 */
+      /* الإجمالي بيفضل مبني على المتبقي المسجل (10,000) عشان كل رقم يتجمع قدامه */
+      eq(ii.totalToPay, 1000000 + 40000 * 18);
       var q = debtInterestSummary();
-      eq(q.remaining, 1794000);             /* الإجمالي المسجل زي ما هو */
-      eq(q.base, 1794000 + 1274311);        /* مفيش خصم مستخبي */
+      eq(q.remaining, 1000000);             /* الإجمالي المسجل زي ما هو */
+      eq(q.base, 1000000 + 40000 * 18);     /* مفيش خصم مستخبي */
       eq(q.base, q.remaining + q.inst);
       view = "debts"; render();
       eq(document.getElementById("app").textContent.indexOf("الأصل اللي لسه عليك") >= 0, true);
@@ -8325,122 +8281,87 @@ if(location.search.indexOf("selftest") >= 0){
     });
     function cardFixture(){
       return [
-        {id: 1, type: "card", name: "كارت H", total: 2965587, minPay: 0, rateMo: 4.42, rate: 53.04, planOn: true,
-         minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, interest: [], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 0, rateMo: 4.2, rate: 50.4, planOn: true,
-         minPct: 10.6, minFloor: 0, stmtDay: 4, dueDay: 29, interest: [], repayments: []}
+        {id: 1, type: "card", name: "كارت A", total: 1000000, minPay: 0, rateMo: 3, rate: 36, planOn: true,
+         minPct: 5, minFloor: 5000, stmtDay: 12, dueDay: 5, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت B", total: 2000000, minPay: 0, rateMo: 2.5, rate: 30, planOn: true,
+         minPct: 7.5, minFloor: 0, stmtDay: 20, dueDay: 10, interest: [], repayments: []}
       ];
     }
     t("card plan: each card gets its minimum, the rest goes to the higher rate", function(){
       reset();
       state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 1000000, rateMo: 5, rate: 60, minPct: 5, minFloor: 5000, planOn: true, interest: [], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 1000000, rateMo: 4, rate: 48, minPct: 10, minFloor: 0, planOn: true, planOn: true, interest: [], repayments: []}
+        {id: 1, type: "card", name: "كارت A", total: 1000000, rateMo: 5, rate: 60, minPct: 5, minFloor: 5000, planOn: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت B", total: 1000000, rateMo: 4, rate: 48, minPct: 10, minFloor: 0, planOn: true, interest: [], repayments: []}
       ];
       var list = cardList();
       eq(list.length, 2);
-      eq(list[0].name, "كارت H");
+      eq(list[0].name, "كارت A");
       var a = cardAllocate(list, 200000);
       eq(a.byId[1], 100000);
       eq(a.byId[2], 100000);
-      eq(a.left, 0);
-      var b = cardAllocate(list, 120000);
-      eq(b.byId[1], 50000);
-      eq(b.byId[2], 70000);
-      eq(b.left, 0);
-      /* الحد الأدنى = نسبة من الرصيد، والأرضية بتمسك لو النسبة أقل منها */
-      eq(cardMinOf({bal: 1000000, minPct: 5, minFloor: 5000}), 50000);
-      eq(cardMinOf({bal: 100000, minPct: 5, minFloor: 5000}), 5000);
-      eq(cardMinOf({bal: 1000000, minPct: 0, minPay: 70000}), 70000);
-    });
-    t("card plan: once the higher-rate card clears, everything goes to the other", function(){
-      reset();
-      state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 100000, rateMo: 5, rate: 60, minPct: 5, minFloor: 5000, planOn: true, interest: [], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 1000000, rateMo: 4, rate: 48, minPct: 10, minFloor: 0, planOn: true, planOn: true, interest: [], repayments: []}
-      ];
-      var a = cardAllocate(cardList(), 300000);
-      eq(a.byId[1], 100000);
-      eq(a.byId[2], 200000);
+      /* الحد الأدنى بياخده كل كارت الأول، والباقي للأعلى فايدة */
+      var b = cardAllocate(list, 300000);
+      eq(b.byId[1], 200000);
+      eq(b.byId[2], 100000);
       /* كارت خلص خلاص: مش بياخد حاجة */
       state.debts[0].total = 0;
-      var b = cardAllocate(cardList(), 300000);
-      eq(b.byId[1] === undefined ? 0 : b.byId[1], 0);
-      eq(b.byId[2], 300000);
+      var c = cardAllocate(cardList(), 300000);
+      eq(c.byId[1] === undefined ? 0 : c.byId[1], 0);
+      eq(c.byId[2], 300000);
     });
     t("card plan: the monthly total is split across both cards, and the due day is each card's own", function(){
       reset();
       state.debts = cardFixture();
-      state.cardsTotal = 600000;
+      state.cardsTotal = 300000;
       var list = cardList();
       var a = cardAllocate(list, cardsMonthlyTotal());
-      eq(a.byId[1] + a.byId[2], 600000);
-      eq(a.byId[1], 253963);            /* الحد الأدنى 1,482.79 + الباقي 1,056.84 */
-      eq(a.byId[2], 346037);            /* الحد الأدنى 10.6% */
-      eq(debtDue(debtById(1)), 253963);
-      eq(debtDue(debtById(2)), 346037);
+      eq(a.byId[1] + a.byId[2], 300000);
+      eq(a.byId[1], 150000);            /* الحد الأدنى 50.00 + الباقي 100.00 */
+      eq(a.byId[2], 150000);            /* الحد الأدنى 7.5% */
+      eq(debtDue(debtById(1)), 150000);
+      eq(debtDue(debtById(2)), 150000);
       var month = currentMonth();
-      eq(cardDueDate(debtById(1), month), month + "-03");
-      eq(cardDueDate(debtById(2), month), month + "-29");
-      eq(cardDueDate(debtById(2), "2027-02"), "2027-02-28");
-      eq(cardStmtDate(debtById(1), "2027-02"), "2027-02-09");
+      eq(cardDueDate(debtById(1), month), month + "-05");
+      eq(cardDueDate(debtById(2), month), month + "-10");
+      eq(cardDueDate(debtById(2), "2027-02"), "2027-02-10");
+      eq(cardStmtDate(debtById(1), "2027-02"), "2027-02-12");
     });
     t("card plan: the payoff picture follows the numbers and moves with the monthly total", function(){
       reset();
       state.debts = cardFixture();
-      state.cardsTotal = 600000;
-      var proj = cardProjection(cardList(), 600000);
-      if(proj.stuck) throw new Error("stuck at 6,000");
+      state.cardsTotal = 300000;
+      var proj = cardProjection(cardList(), 300000);
+      if(proj.stuck) throw new Error("stuck at 3,000");
       eq(proj.rows.length, proj.months);
-      eq(proj.rows[0].pay[1] + proj.rows[0].pay[2], 600000);
-      var hc = proj.cards.filter(function(c){ return c.id === 1; })[0];
-      var nc = proj.cards.filter(function(c){ return c.id === 2; })[0];
-      if(!(hc.months >= 8 && hc.months <= 24)) throw new Error("HSBC months " + hc.months);
-      if(!(nc.months >= 10 && nc.months <= 36)) throw new Error("Next months " + nc.months);
-      if(!(nc.months >= hc.months)) throw new Error("the cheaper card should not clear first");
+      eq(proj.rows[0].pay[1] + proj.rows[0].pay[2], 300000);
+      var ac = proj.cards.filter(function(c){ return c.id === 1; })[0];
+      var bc = proj.cards.filter(function(c){ return c.id === 2; })[0];
+      if(!(ac.months >= 5 && ac.months <= 14)) throw new Error("card A months " + ac.months);
+      if(!(bc.months >= 8 && bc.months <= 30)) throw new Error("card B months " + bc.months);
+      if(!(bc.months >= ac.months)) throw new Error("the cheaper card should not clear first");
       if(!(proj.totalInt > 0)) throw new Error("no interest in the picture");
       var last = proj.rows[proj.rows.length - 1];
       eq(last.bal[1], 0);
       eq(last.bal[2], 0);
-      var big = cardProjection(cardList(), 900000);
+      var big = cardProjection(cardList(), 500000);
       if(!(big.months < proj.months)) throw new Error("more money did not shorten the plan");
       if(!(big.totalInt < proj.totalInt)) throw new Error("more money did not cut the interest");
-    });
-    t("card plan: the seed writes the two existing cards once and never again", function(){
-      reset();
-      state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 500000, minPay: 0, interest: [], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 500000, minPay: 0, interest: [], repayments: []},
-        {id: 3, type: "card", name: "كارت تاني", total: 500000, minPct: 3, interest: [], repayments: []}
-      ];
-      eq(seedCardPlans(), true);
-      var h = debtById(1), n = debtById(2), o = debtById(3);
-      eq(debtRemaining(h), 2965587);
-      eq(debtRemaining(n), 3264500);
-      eq(h.rateMo, 4.42); eq(h.stmtDay, 9); eq(h.dueDay, 3); eq(h.minPct, 5); eq(h.minFloor, 5000);
-      eq(n.rateMo, 4.2); eq(n.stmtDay, 4); eq(n.dueDay, 29); eq(n.minPct, 9.43);
-      eq(o.total, 500000);
-      eq(cardMinOf(cardList().filter(function(c){ return c.id === 1; })[0]), 148279);
-      h.stmtDay = 12;
-      eq(seedCardPlans(), false);
-      eq(debtById(1).stmtDay, 12);
-      eq(state.cardPlanSeed, "2026-12-30b");
     });
     t("card plan: the panel shows both cards, and changing the total re-splits by itself", function(){
       reset();
       state.debts = cardFixture();
-      state.cardsTotal = 600000;
+      state.cardsTotal = 300000;
       view = "debts"; render();
       if(document.getElementById("app").innerHTML.indexOf("خطة دفع الكروت") < 0) throw new Error("plan panel missing");
-      eq(document.getElementById("f_cards_total").value, "6000.00");
+      eq(document.getElementById("f_cards_total").value, "3000.00");
       var txt = document.getElementById("app").textContent;
-      if(txt.indexOf("يستحق 3 ") < 0) throw new Error("HSBC due date missing");
-      if(txt.indexOf("يستحق 29 ") < 0) throw new Error("Next due date missing");
+      if(txt.indexOf("يستحق 5 ") < 0) throw new Error("card A due date missing");
+      if(txt.indexOf("يستحق 10 ") < 0) throw new Error("card B due date missing");
       document.getElementById("f_cards_total").value = "8000";
       setCardsTotal();
       eq(state.cardsTotal, 800000);
       eq(debtDue(debtById(1)) + debtDue(debtById(2)), 800000);
-      eq(debtDue(debtById(2)), 346037);          /* كارت N لسه على الحد الأدنى */
+      eq(debtDue(debtById(2)), 150000);          /* كارت B لسه على الحد الأدنى */
       eq(document.getElementById("f_cards_total").value, "8000.00");
       state.lang = "en"; render();
       if(document.getElementById("app").innerHTML.indexOf("Card payment plan") < 0) throw new Error("english panel missing");
@@ -8451,119 +8372,78 @@ if(location.search.indexOf("selftest") >= 0){
       state.openingBalances = {"بنك A": 3000000}; state.openingSince = currentMonth();
       state.savingsTarget = 0; state.payday = 0;
       state.debts = cardFixture();
-      state.cardsTotal = 600000;
+      state.cardsTotal = 300000;
       var cm = committedThisMonth(currentMonth());
-      eq(cm.total, 600000);
+      eq(cm.total, 300000);
       var names = cm.list.map(function(c){ return c.name; });
-      if(names.indexOf("كارت H") < 0 || names.indexOf("كارت N") < 0) throw new Error("cards missing from the month");
-      eq(spendableToday().committed, 600000);
+      if(names.indexOf("كارت A") < 0 || names.indexOf("كارت B") < 0) throw new Error("cards missing from the month");
+      eq(spendableToday().committed, 300000);
       view = "debts"; render();
-      var payH = debtDue(debtById(1));
-      document.getElementById("pay_1").value = money2(payH);
+      var payA = debtDue(debtById(1));
+      document.getElementById("pay_1").value = money2(payA);
       document.getElementById("payacct_1").value = "بنك A";
       payDebt(1);
-      eq(bankBalances()["بنك A"], 3000000 - payH);
+      eq(bankBalances()["بنك A"], 3000000 - payA);
       var after = committedThisMonth(currentMonth());
       eq(after.list.length, 1);
-      eq(after.list[0].name, "كارت N");
+      eq(after.list[0].name, "كارت B");
       eq(after.total, debtDue(debtById(2)));
       var s2 = spendableToday();
-      eq(s2.cash - s2.committed, 3000000 - payH - debtDue(debtById(2)));
+      eq(s2.cash - s2.committed, 3000000 - payA - debtDue(debtById(2)));
     });
     t("card plan: updating the balance recomputes the payment and the payoff", function(){
       reset();
       state.debts = cardFixture();
-      state.cardsTotal = 600000;
+      state.cardsTotal = 300000;
       view = "debts"; render();
       var before = cardProjection(cardList(), cardsMonthlyTotal());
-      document.getElementById("cbal_1").value = "10000";
+      document.getElementById("cbal_1").value = "5000";
       saveCardPlan(1);
-      eq(debtRemaining(debtById(1)), 1000000);
+      eq(debtRemaining(debtById(1)), 500000);
       var after = cardProjection(cardList(), cardsMonthlyTotal());
       if(!(after.months < before.months)) throw new Error("payoff did not get shorter");
       if(!(after.totalInt < before.totalInt)) throw new Error("interest did not fall");
-      var a = cardAllocate(cardList(), 600000);
-      eq(a.byId[1] + a.byId[2], 600000);
-      eq(a.byId[2], 346037);
+      var a = cardAllocate(cardList(), 300000);
+      eq(a.byId[1] + a.byId[2], 300000);
+      eq(a.byId[2], 150000);
       /* الأرقام اللي اتعدلت اتخزنت على نفس الكارت، والكارت التاني مااتغيرش */
-      eq(debtById(1).rateMo, 4.42);
-      eq(debtById(1).stmtDay, 9);
-      eq(debtById(2).name, "كارت N");
-      eq(debtRemaining(debtById(2)), 3264500);
+      eq(debtById(1).rateMo, 3);
+      eq(debtById(1).stmtDay, 12);
+      eq(debtById(2).name, "كارت B");
+      eq(debtRemaining(debtById(2)), 2000000);
       state.lang = "ar";
     });
     t("card plan: the minimum is a share of the balance, with the fixed amount as the fallback", function(){
       reset();
-      eq(cardMinOf({bal: 2965587, minPay: 150752, minPct: 5, minFloor: 5000}), 148279);
-      eq(cardMinOf({bal: 3264500, minPay: 345499, minPct: 9.43, minFloor: 0}), 307842);
+      eq(cardMinOf({bal: 1000000, minPay: 100000, minPct: 5, minFloor: 5000}), 50000);
+      eq(cardMinOf({bal: 2000000, minPay: 250000, minPct: 7.5, minFloor: 0}), 150000);
       eq(cardMinOf({bal: 1000000, minPay: 0, minPct: 5, minFloor: 5000}), 50000);
       eq(cardMinOf({bal: 100000, minPay: 70000, minPct: 0}), 70000);
       eq(cardMinOf({bal: 100000, minPay: 70000, minPct: 5, minFloor: 8000}), 8000);
     });
-    t("card plan: his two cards split 6,000 by their percentage minimums", function(){
+    t("card plan: the two cards split the monthly amount by their percentage minimums", function(){
       reset();
       state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, rateMo: 4.42, rate: 53.04,
-         minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, planOn: true,
-         interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 345499, rateMo: 4.2, rate: 50.4,
-         minPct: 9.43, minFloor: 0, stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
+        {id: 1, type: "card", name: "كارت A", total: 1000000, minPay: 100000, rateMo: 3, rate: 36,
+         minPct: 5, minFloor: 5000, stmtDay: 12, dueDay: 5, planOn: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت B", total: 2000000, minPay: 250000, rateMo: 2.5, rate: 30,
+         minPct: 7.5, minFloor: 0, stmtDay: 20, dueDay: 10, planOn: true, interest: [], repayments: []}
       ];
-      state.cardsTotal = 600000;
-      eq(debtRemaining(debtById(1)), 2965587);
-      var a = cardAllocate(cardList(), 600000);
-      eq(a.byId[1], 292158);
-      eq(a.byId[2], 307842);
-      eq(debtDue(debtById(1)) + debtDue(debtById(2)), 600000);
-      var proj = cardProjection(cardList(), 600000);
-      if(proj.stuck) throw new Error("the plan is stuck at 6,000");
+      state.cardsTotal = 300000;
+      eq(debtRemaining(debtById(1)), 1000000);
+      var a = cardAllocate(cardList(), 300000);
+      eq(a.byId[1], 150000);
+      eq(a.byId[2], 150000);
+      eq(debtDue(debtById(1)) + debtDue(debtById(2)), 300000);
+      var proj = cardProjection(cardList(), 300000);
+      if(proj.stuck) throw new Error("the plan is stuck at 3,000");
       if(!(proj.totalInt > 0)) throw new Error("no interest in the picture");
-    });
-    t("card plan: the seed fixes كارت N and leaves كارت H and its interest log alone", function(){
-      reset();
-      state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, rate: 0, norm: true,
-         interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 3662380, minPay: 345499, rate: 0, norm: true, interest: [], repayments: []}
-      ];
-      seedCardPlans();
-      eq(debtRemaining(debtById(1)), 2965587);
-      eq(debtInterestSum(debtById(1)), 146573);
-      eq(debtById(1).interest.length, 2);
-      eq(debtById(1).minPay, 150752);
-      eq(debtById(1).rateMo, 4.42);
-      eq(debtRemaining(debtById(2)), 3264500);
-      eq(debtById(2).minPay, 345499);
-      eq(debtById(2).rateMo, 4.2);
-      eq(debtById(1).planOn, true);
-      eq(debtById(2).planOn, true);
-    });
-    t("card plan: the stale كارت N balance is corrected once and nothing else is touched", function(){
-      reset();
-      state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 2819014, minPay: 150752, interest: [{date: "2026-12-30", amount: 131100}, {date: "2026-12-30", amount: 15473}], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 3662380, minPay: 345499, interest: [], repayments: []}
-      ];
-      eq(fixCardBalanceN(), true);
-      eq(debtRemaining(debtById(2)), 3264500);
-      eq(debtRemaining(debtById(1)), 2965587);
-      eq(debtById(2).minPay, 345499);
-      eq(debtInterestSum(debtById(1)), 146573);
-      setDebtRemaining(debtById(2), 3000000);
-      eq(fixCardBalanceN(), false);
-      eq(debtRemaining(debtById(2)), 3000000);
-    });
-    t("card plan: an already-correct balance is left alone", function(){
-      reset();
-      state.debts = [{id: 2, type: "card", name: "كارت N", total: 3264500, interest: [], repayments: []}];
-      eq(fixCardBalanceN(), false);
-      eq(debtRemaining(debtById(2)), 3264500);
     });
     t("card plan: the card form is one labelled field per line", function(){
       reset();
       state.debts = [
-        {id: 1, type: "card", name: "كارت H", total: 2965587, minPay: 150752, rateMo: 4.42, minPct: 5, minFloor: 5000, stmtDay: 9, dueDay: 3, planOn: true, interest: [], repayments: []},
-        {id: 2, type: "card", name: "كارت N", total: 3264500, minPay: 345499, rateMo: 4.2, minPct: 9.43, stmtDay: 4, dueDay: 29, planOn: true, interest: [], repayments: []}
+        {id: 1, type: "card", name: "كارت A", total: 1000000, minPay: 100000, rateMo: 3, minPct: 5, minFloor: 5000, stmtDay: 12, dueDay: 5, planOn: true, interest: [], repayments: []},
+        {id: 2, type: "card", name: "كارت B", total: 2000000, minPay: 250000, rateMo: 2.5, minPct: 7.5, stmtDay: 20, dueDay: 10, planOn: true, interest: [], repayments: []}
       ];
       view = "debts"; render();
       var ids = ["cbal_1", "crate_1", "cstmt_1", "cdue_1", "cpct_1", "cfloor_1", "cbal_2", "crate_2", "cstmt_2", "cdue_2", "cpct_2", "cfloor_2"];
@@ -8571,9 +8451,9 @@ if(location.search.indexOf("selftest") >= 0){
         if(!document.getElementById(id)) throw new Error("missing input " + id);
         if(!document.querySelector('#app label[for="' + id + '"]')) throw new Error("missing label for " + id);
       });
-      eq(document.getElementById("cbal_1").value, "29655.87");
+      eq(document.getElementById("cbal_1").value, "10000.00");
       eq(document.getElementById("cpct_1").value, "5");
-      eq(document.getElementById("cstmt_1").value, "9");
+      eq(document.getElementById("cstmt_1").value, "12");
       /* مفيش placeholders مستخبية: كل خانة ليها ليبل */
       var wrap = document.getElementById("cbal_1").parentNode;
       eq(wrap.querySelectorAll("input[placeholder]").length, 0);
